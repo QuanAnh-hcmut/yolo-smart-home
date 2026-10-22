@@ -1,0 +1,10 @@
+{
+  "description": "Control and monitor smart home devices remotely with an intuitive mobile app designed for seamless automation and enhanced home security.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

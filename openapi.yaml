@@ -1,0 +1,1067 @@
+openapi: 3.0.3
+info:
+  title: Smart Home API
+  version: 1.0.0
+  description: |
+    Backend API for the Smart Home mobile app.
+    Roles: `admin` (full control, manages devices and members) and `member` (controls only devices granted to them).
+    All traffic must use HTTPS/TLS. Authenticated endpoints require a JWT bearer token.
+servers:
+  - url: https://api.smarthome.example/v1
+tags:
+  - name: Auth
+  - name: Devices
+  - name: Members
+  - name: Scenes
+  - name: Schedules
+  - name: Rules
+  - name: Alerts
+  - name: Logs
+  - name: Camera
+  - name: Energy
+
+security:
+  - bearerAuth: []
+
+paths:
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a new account
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201":
+          description: Account created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Sign in with username and password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /auth/biometric/login:
+    post:
+      tags: [Auth]
+      summary: Sign in with a biometric credential
+      description: The device signs a server-issued challenge with its stored key after local fingerprint / Face ID.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, deviceId, challenge, signature]
+              properties:
+                username: { type: string }
+                deviceId: { type: string }
+                challenge: { type: string }
+                signature: { type: string }
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /auth/biometric/challenge:
+    post:
+      tags: [Auth]
+      summary: Request a one-time challenge for biometric sign-in or a sensitive action
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [deviceId]
+              properties:
+                deviceId: { type: string }
+      responses:
+        "200":
+          description: Challenge issued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  challenge: { type: string }
+                  expiresAt: { type: string, format: date-time }
+
+  /auth/biometric/enroll:
+    put:
+      tags: [Auth]
+      summary: Enable or disable biometric login for the current user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+                deviceId: { type: string }
+                publicKey:
+                  type: string
+                  description: Required when enabling.
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Sign out and revoke the current token
+      responses:
+        "204":
+          description: Signed out
+
+  /me:
+    get:
+      tags: [Auth]
+      summary: Current user profile
+      responses:
+        "200":
+          description: Profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+
+  /devices:
+    get:
+      tags: [Devices]
+      summary: List devices visible to the current user
+      parameters:
+        - name: room
+          in: query
+          schema: { $ref: "#/components/schemas/Room" }
+        - name: type
+          in: query
+          schema: { $ref: "#/components/schemas/DeviceType" }
+      responses:
+        "200":
+          description: Devices
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Device" }
+    post:
+      tags: [Devices]
+      summary: Add a verified device (admin only)
+      description: The `verificationToken` from `/devices/verify` must be supplied so the server knows the QR check passed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateDeviceRequest"
+      responses:
+        "201":
+          description: Device added
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Device"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /devices/verify:
+    post:
+      tags: [Devices]
+      summary: Validate a scanned QR / device code before adding (admin only)
+      description: |
+        Code format: `SH1;TYPE=Light;MODEL=LB-200;SN=LB200-48213;PROTO=Zigbee;ENC=AES-128`.
+        Checks: valid format, supported type, serial `XXXXX-00000`, protocol in (Zigbee, Wi-Fi, Matter),
+        encryption in (AES-128, AES-256, TLS1.2, TLS1.3), serial not already registered.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+      responses:
+        "200":
+          description: Verification result (valid or not; an invalid device still returns 200 with `valid=false`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VerifyDeviceResponse"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /devices/{deviceId}:
+    parameters:
+      - $ref: "#/components/parameters/DeviceId"
+    get:
+      tags: [Devices]
+      summary: Get one device
+      responses:
+        "200":
+          description: Device
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Device"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Devices]
+      summary: Update device state or settings
+      description: Requires access to the device. Unlocking a lock additionally requires a `biometricProof`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateDeviceRequest"
+      responses:
+        "200":
+          description: Updated device
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Device"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [Devices]
+      summary: Remove a device (admin only)
+      responses:
+        "204":
+          description: Removed
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /devices/{deviceId}/sensor/readings:
+    parameters:
+      - $ref: "#/components/parameters/DeviceId"
+    post:
+      tags: [Devices]
+      summary: Submit sensor readings (temperature / light level)
+      description: May trigger automation rules and alerts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [temperature, lightLevel]
+              properties:
+                temperature: { type: number, example: 24 }
+                lightLevel: { type: integer, example: 300, description: Lux }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TriggeredEffects"
+
+  /devices/{deviceId}/sensor/motion:
+    parameters:
+      - $ref: "#/components/parameters/DeviceId"
+    post:
+      tags: [Devices]
+      summary: Report a motion event (also used by Simulate Motion)
+      description: Creates an intrusion alert and evaluates motion rules.
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TriggeredEffects"
+
+  /members:
+    get:
+      tags: [Members]
+      summary: List members (admin only)
+      responses:
+        "200":
+          description: Members
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Member" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [Members]
+      summary: Add a member and choose devices they can control (admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, username]
+              properties:
+                name: { type: string }
+                username: { type: string }
+                deviceIds:
+                  type: array
+                  items: { type: string }
+      responses:
+        "201":
+          description: Member added
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Member"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /members/{memberId}:
+    parameters:
+      - $ref: "#/components/parameters/MemberId"
+    delete:
+      tags: [Members]
+      summary: Remove a member (admin only)
+      responses:
+        "204":
+          description: Removed
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /members/{memberId}/access:
+    parameters:
+      - $ref: "#/components/parameters/MemberId"
+    put:
+      tags: [Members]
+      summary: Replace the set of devices a member can control (admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [deviceIds]
+              properties:
+                deviceIds:
+                  type: array
+                  items: { type: string }
+      responses:
+        "200":
+          description: Updated member
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Member"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /scenes:
+    get:
+      tags: [Scenes]
+      summary: List scenes
+      responses:
+        "200":
+          description: Scenes
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Scene" }
+
+  /scenes/{sceneId}/activation:
+    parameters:
+      - $ref: "#/components/parameters/SceneId"
+    put:
+      tags: [Scenes]
+      summary: Activate or deactivate a scene
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [active]
+              properties:
+                active: { type: boolean }
+      responses:
+        "200":
+          description: Updated scene
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Scene"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /schedules:
+    get:
+      tags: [Schedules]
+      summary: List schedules
+      responses:
+        "200":
+          description: Schedules
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Schedule" }
+    post:
+      tags: [Schedules]
+      summary: Create a schedule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScheduleInput"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Schedule"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /schedules/{scheduleId}:
+    parameters:
+      - $ref: "#/components/parameters/ScheduleId"
+    patch:
+      tags: [Schedules]
+      summary: Update a schedule (including enable / disable)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/ScheduleInput"
+                - type: object
+                  properties:
+                    enabled: { type: boolean }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Schedule"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [Schedules]
+      summary: Delete a schedule
+      responses:
+        "204":
+          description: Deleted
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /rules:
+    get:
+      tags: [Rules]
+      summary: List automation rules
+      responses:
+        "200":
+          description: Rules
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AutoRule" }
+    post:
+      tags: [Rules]
+      summary: Create an automation rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AutoRuleInput"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AutoRule"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /rules/{ruleId}:
+    parameters:
+      - $ref: "#/components/parameters/RuleId"
+    patch:
+      tags: [Rules]
+      summary: Update a rule (including enable / disable)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/AutoRuleInput"
+                - type: object
+                  properties:
+                    enabled: { type: boolean }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AutoRule"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [Rules]
+      summary: Delete a rule
+      responses:
+        "204":
+          description: Deleted
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /alerts:
+    get:
+      tags: [Alerts]
+      summary: List alerts
+      parameters:
+        - name: unread
+          in: query
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: Alerts
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Alert" }
+
+  /alerts/{alertId}/read:
+    parameters:
+      - $ref: "#/components/parameters/AlertId"
+    post:
+      tags: [Alerts]
+      summary: Mark an alert as read / dismissed
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Alert"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /logs:
+    get:
+      tags: [Logs]
+      summary: Activity log, newest first, paginated
+      parameters:
+        - name: user
+          in: query
+          description: Filter by actor name (for example `Alex`, `System`, `Sensor`). Omit for all.
+          schema: { type: string }
+        - name: deviceId
+          in: query
+          schema: { type: string }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 3 }
+      responses:
+        "200":
+          description: A page of log entries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LogPage"
+
+  /logs/actors:
+    get:
+      tags: [Logs]
+      summary: Distinct actors present in the log (feeds the filter chips)
+      responses:
+        "200":
+          description: Actor names
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: string }
+
+  /camera/stream:
+    get:
+      tags: [Camera]
+      summary: Get stream details for a room camera
+      parameters:
+        - name: room
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/Room" }
+        - name: mode
+          in: query
+          schema: { type: string, enum: [thermal, visual], default: visual }
+      responses:
+        "200":
+          description: Stream info
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url:
+                    type: string
+                    description: WebRTC / HLS / signed RTSP URL
+                  expiresAt: { type: string, format: date-time }
+
+  /camera/thermal:
+    get:
+      tags: [Camera]
+      summary: Thermal reading for a room, optionally at a point
+      parameters:
+        - name: room
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/Room" }
+        - name: x
+          in: query
+          description: Normalized horizontal position 0–1.
+          schema: { type: number, minimum: 0, maximum: 1 }
+        - name: y
+          in: query
+          description: Normalized vertical position 0–1.
+          schema: { type: number, minimum: 0, maximum: 1 }
+      responses:
+        "200":
+          description: Thermal summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ThermalReading"
+
+  /energy/summary:
+    get:
+      tags: [Energy]
+      summary: Energy insight for the Home tab
+      responses:
+        "200":
+          description: Energy summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  weekKwh: { type: number, example: 38.4 }
+                  previousWeekKwh: { type: number, example: 43.6 }
+                  changePercent:
+                    type: number
+                    example: -12
+                    description: Negative means less energy than the previous week.
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    DeviceId:
+      name: deviceId
+      in: path
+      required: true
+      schema: { type: string }
+    MemberId:
+      name: memberId
+      in: path
+      required: true
+      schema: { type: string }
+    SceneId:
+      name: sceneId
+      in: path
+      required: true
+      schema: { type: string }
+    ScheduleId:
+      name: scheduleId
+      in: path
+      required: true
+      schema: { type: string }
+    RuleId:
+      name: ruleId
+      in: path
+      required: true
+      schema: { type: string }
+    AlertId:
+      name: alertId
+      in: path
+      required: true
+      schema: { type: string }
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid credentials
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Not allowed for this role or device
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: Duplicate resource (username or device serial)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ValidationError:
+      description: Invalid request body
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, example: forbidden }
+        message: { type: string }
+
+    Role:
+      type: string
+      enum: [admin, member]
+
+    Room:
+      type: string
+      enum: [Living room, Kitchen, Bedroom]
+
+    DeviceType:
+      type: string
+      enum: [Light, Climate, Air purifier, Lock, Sensor]
+
+    Protocol:
+      type: string
+      enum: [Zigbee, Wi-Fi, Matter]
+
+    Day:
+      type: string
+      enum: [Mon, Tue, Wed, Thu, Fri, Sat, Sun]
+
+    User:
+      type: object
+      properties:
+        id: { type: string }
+        username: { type: string, example: alex }
+        name: { type: string, example: Alex }
+        role: { $ref: "#/components/schemas/Role" }
+        biometricEnabled: { type: boolean }
+
+    RegisterRequest:
+      type: object
+      required: [name, username, password]
+      properties:
+        name: { type: string }
+        username: { type: string }
+        password: { type: string, format: password, minLength: 4 }
+
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string }
+        password: { type: string, format: password }
+
+    AuthResponse:
+      type: object
+      properties:
+        token: { type: string, description: JWT }
+        expiresAt: { type: string, format: date-time }
+        user: { $ref: "#/components/schemas/User" }
+
+    Device:
+      type: object
+      required: [id, name, type, room, active, online]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        type: { $ref: "#/components/schemas/DeviceType" }
+        room: { $ref: "#/components/schemas/Room" }
+        serial: { type: string, example: LB200-48213 }
+        model: { type: string }
+        protocol: { $ref: "#/components/schemas/Protocol" }
+        active:
+          type: boolean
+          description: On for lights, climate, purifier and sensor. Locked for a lock.
+        online: { type: boolean }
+        detail:
+          type: string
+          description: Human readable status line, for example `4 bulbs · 68%`.
+        brightness: { type: integer, minimum: 0, maximum: 100 }
+        temperature: { type: integer, minimum: 16, maximum: 30 }
+        mode:
+          type: string
+          description: Climate (heat, cool, fan, auto) or purifier (auto, low, medium, high).
+        sensorTemperature: { type: number }
+        lightLevel: { type: integer, description: Lux }
+        updatedAt: { type: string, format: date-time }
+
+    VerifyDeviceResponse:
+      type: object
+      properties:
+        valid: { type: boolean }
+        checks:
+          type: array
+          items:
+            type: object
+            properties:
+              label: { type: string, example: "Approved protocol (Zigbee, Wi-Fi, Matter)" }
+              ok: { type: boolean }
+        type: { $ref: "#/components/schemas/DeviceType" }
+        model: { type: string }
+        serial: { type: string }
+        protocol: { type: string }
+        verificationToken:
+          type: string
+          description: Short lived token, only present when valid. Pass it to POST /devices.
+
+    CreateDeviceRequest:
+      type: object
+      required: [name, type, room, verificationToken]
+      properties:
+        name: { type: string }
+        type: { $ref: "#/components/schemas/DeviceType" }
+        room: { $ref: "#/components/schemas/Room" }
+        verificationToken: { type: string }
+        brightness: { type: integer, minimum: 0, maximum: 100 }
+        temperature: { type: integer, minimum: 16, maximum: 30 }
+        mode: { type: string }
+        locked: { type: boolean }
+
+    UpdateDeviceRequest:
+      type: object
+      properties:
+        name: { type: string }
+        active: { type: boolean }
+        brightness: { type: integer, minimum: 0, maximum: 100 }
+        temperature: { type: integer, minimum: 16, maximum: 30 }
+        mode: { type: string }
+        sensorTemperature: { type: number }
+        lightLevel: { type: integer }
+        biometricProof:
+          type: object
+          description: Required when unlocking a lock.
+          properties:
+            deviceId: { type: string }
+            challenge: { type: string }
+            signature: { type: string }
+
+    TriggeredEffects:
+      type: object
+      properties:
+        alerts:
+          type: array
+          items: { $ref: "#/components/schemas/Alert" }
+        rulesFired:
+          type: array
+          items: { $ref: "#/components/schemas/AutoRule" }
+        devicesChanged:
+          type: array
+          items: { $ref: "#/components/schemas/Device" }
+
+    Member:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        username: { type: string }
+        deviceIds:
+          type: array
+          items: { type: string }
+
+    Scene:
+      type: object
+      properties:
+        id: { type: string, example: movie-night }
+        name: { type: string }
+        description: { type: string }
+        active: { type: boolean }
+
+    ScheduleInput:
+      type: object
+      required: [deviceId, action, time, days]
+      properties:
+        deviceId: { type: string }
+        action: { type: string, enum: [on, off] }
+        time: { type: string, pattern: '^([01]\d|2[0-3]):[0-5]\d$', example: "22:00" }
+        days:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/Day" }
+
+    Schedule:
+      allOf:
+        - $ref: "#/components/schemas/ScheduleInput"
+        - type: object
+          properties:
+            id: { type: string }
+            deviceName: { type: string }
+            enabled: { type: boolean }
+
+    RuleCondition:
+      type: object
+      required: [metric, operator, value]
+      properties:
+        metric:
+          type: string
+          enum: [temperature, lightLevel, motion]
+        operator: { type: string, enum: [">", "<", "=", afterTime] }
+        value:
+          type: string
+          description: Number for temperature / lightLevel, `HH:mm` for motion with `afterTime`.
+          example: "28"
+
+    RuleAction:
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [setDevice, alert, lockDoor]
+        deviceId: { type: string }
+        settings:
+          type: object
+          additionalProperties: true
+          example: { active: true, mode: cool }
+
+    AutoRuleInput:
+      type: object
+      required: [condition, actions]
+      properties:
+        condition: { $ref: "#/components/schemas/RuleCondition" }
+        actions:
+          type: array
+          items: { $ref: "#/components/schemas/RuleAction" }
+
+    AutoRule:
+      allOf:
+        - $ref: "#/components/schemas/AutoRuleInput"
+        - type: object
+          properties:
+            id: { type: string }
+            conditionText: { type: string, example: Temperature > 28°C }
+            actionText: { type: string, example: Turn on Climate (cool mode) }
+            enabled: { type: boolean }
+
+    Alert:
+      type: object
+      properties:
+        id: { type: string }
+        level: { type: string, enum: [warning, critical] }
+        title: { type: string, example: Motion detected }
+        detail: { type: string }
+        time: { type: string, format: date-time }
+        read: { type: boolean }
+
+    LogEntry:
+      type: object
+      properties:
+        id: { type: string }
+        time: { type: string, format: date-time }
+        device: { type: string, example: Front door }
+        action: { type: string, example: Unlocked (biometric) }
+        user: { type: string, example: Alex, description: "A user name, `System` or `Sensor`." }
+
+    LogPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/LogEntry" }
+        page: { type: integer }
+        pageSize: { type: integer }
+        totalItems: { type: integer }
+        totalPages: { type: integer }
+
+    ThermalReading:
+      type: object
+      properties:
+        room: { $ref: "#/components/schemas/Room" }
+        capturedAt: { type: string, format: date-time }
+        min: { type: number }
+        avg: { type: number }
+        max: { type: number }
+        point:
+          type: object
+          nullable: true
+          properties:
+            x: { type: number }
+            y: { type: number }
+            temperature: { type: number }
+        overheat:
+          type: boolean
+          description: True when the measured point is at or above 32°C.
