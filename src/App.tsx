@@ -1230,17 +1230,41 @@ function ScenesTab({
     const updated = scenes.map((s) => s.id === id ? { ...s, active: !s.active } : s);
     setScenes(updated);
     const scene = scenes.find((s) => s.id === id);
-    if (scene) addLog("Scene", `${scene.active ? "Deactivated" : "Activated"}: ${scene.name}`, userName);
+    if (scene) {
+      const nextActive = !scene.active;
+      supabase.from("scenes").update({ active: nextActive }).eq("id", id).then(({ error }) => {
+        if (error) console.warn("scene update failed", error.message);
+      });
+      addLog("Scene", `${scene.active ? "Deactivated" : "Activated"}: ${scene.name}`, userName);
+    }
   };
 
-  const toggleSchedule = (id: string) =>
-    setSchedules(schedules.map((s) => s.id === id ? { ...s, enabled: !s.enabled } : s));
+  const toggleSchedule = (id: string) => {
+    const schedule = schedules.find((s) => s.id === id);
+    if (!schedule) return;
+    const enabled = !schedule.enabled;
+    setSchedules(schedules.map((s) => s.id === id ? { ...s, enabled } : s));
+    supabase.from("schedules").update({ enabled }).eq("id", id).then(({ error }) => {
+      if (error) console.warn("schedule update failed", error.message);
+    });
+  };
 
-  const deleteSchedule = (id: string) =>
+  const deleteSchedule = (id: string) => {
     setSchedules(schedules.filter((s) => s.id !== id));
+    supabase.from("schedules").delete().eq("id", id).then(({ error }) => {
+      if (error) console.warn("schedule delete failed", error.message);
+    });
+  };
 
-  const toggleRule = (id: string) =>
-    setRules(rules.map((r) => r.id === id ? { ...r, enabled: !r.enabled } : r));
+  const toggleRule = (id: string) => {
+    const rule = rules.find((r) => r.id === id);
+    if (!rule) return;
+    const enabled = !rule.enabled;
+    setRules(rules.map((r) => r.id === id ? { ...r, enabled } : r));
+    supabase.from("automation_rules").update({ enabled }).eq("id", id).then(({ error }) => {
+      if (error) console.warn("automation rule update failed", error.message);
+    });
+  };
 
   return (
     <>
@@ -1248,7 +1272,21 @@ function ScenesTab({
         <div className="absolute inset-0 z-40 bg-black/20" onClick={() => setShowScheduleModal(false)}>
           <div onClick={(e) => e.stopPropagation()}>
             <ScheduleModal devices={devices}
-              onSave={(s) => { setSchedules([...schedules, s]); addLog(s.deviceName, `Schedule added: ${s.time} · ${s.action}`, userName); }}
+              onSave={(s) => {
+                setSchedules([...schedules, s]);
+                supabase.from("schedules").insert({
+                  id: s.id,
+                  device_id: s.deviceId,
+                  device_name: s.deviceName,
+                  action: s.action,
+                  time: s.time,
+                  days: s.days,
+                  enabled: s.enabled,
+                }).then(({ error }) => {
+                  if (error) console.warn("schedule insert failed", error.message);
+                });
+                addLog(s.deviceName, `Schedule added: ${s.time} · ${s.action}`, userName);
+              }}
               onClose={() => setShowScheduleModal(false)} />
           </div>
         </div>
@@ -1654,18 +1692,39 @@ function SettingsTab({
   const [bioEnabled, setBioEnabled] = useState(true);
 
   const toggleMemberAccess = (memberId: string, deviceId: string) => {
-    setMembers(members.map((m) => {
+    const updated = members.map((m) => {
       if (m.id !== memberId) return m;
       const has = m.access.includes(deviceId);
       return { ...m, access: has ? m.access.filter((a) => a !== deviceId) : [...m.access, deviceId] };
-    }));
+    });
+    const member = updated.find((m) => m.id === memberId);
+    setMembers(updated);
+    if (member) {
+      supabase.from("members").update({ access: member.access }).eq("id", memberId).then(({ error }) => {
+        if (error) console.warn("member access update failed", error.message);
+      });
+    }
   };
 
-  const removeMember = (id: string) => setMembers(members.filter((m) => m.id !== id));
+  const removeMember = (id: string) => {
+    setMembers(members.filter((m) => m.id !== id));
+    supabase.from("members").delete().eq("id", id).then(({ error }) => {
+      if (error) console.warn("member delete failed", error.message);
+    });
+  };
 
   const addMember = () => {
     if (!newName || !newUsername) return;
-    setMembers([...members, { id: `m${Date.now()}`, name: newName, username: newUsername, access: newAccess }]);
+    const member = { id: `m${Date.now()}`, name: newName, username: newUsername, access: newAccess };
+    setMembers([...members, member]);
+    supabase.from("members").insert({
+      id: member.id,
+      name: member.name,
+      username: member.username,
+      access: member.access,
+    }).then(({ error }) => {
+      if (error) console.warn("member insert failed", error.message);
+    });
     setNewName(""); setNewUsername(""); setNewAccess([]);
     setShowAddMember(false);
   };
@@ -1899,14 +1958,66 @@ export default function App() {
   }), [devices, mqttStatus, sensorData, now]);
 
   const loadData = async () => {
-    const [dev, lg] = await Promise.all([
+    const [dev, lg, schedulesResult, scenesResult, rulesResult, membersResult, alertsResult] = await Promise.all([
       supabase.from("devices").select("*").order("created_at"),
       supabase.from("activity_log").select("*").order("created_at", { ascending: false }).limit(200),
+      supabase.from("schedules").select("*").order("created_at"),
+      supabase.from("scenes").select("*").order("created_at"),
+      supabase.from("automation_rules").select("*").order("created_at"),
+      supabase.from("members").select("*").order("created_at"),
+      supabase.from("alerts").select("*").order("created_at", { ascending: false }),
     ]);
     if (dev.error) console.warn("Could not load devices (did you run supabase/schema.sql?)", dev.error.message);
     else setDevices((dev.data as DeviceRow[]).map(rowToDevice) as Device[]);
     if (lg.error) console.warn("Could not load activity log", lg.error.message);
     else setLog((lg.data as LogRow[]).map(rowToLog));
+    if (!schedulesResult.error && schedulesResult.data && schedulesResult.data.length > 0) {
+      setSchedules(schedulesResult.data.map((row) => ({
+        id: row.id,
+        deviceId: row.device_id,
+        deviceName: row.device_name,
+        action: row.action as "on" | "off",
+        time: row.time,
+        days: row.days as string[],
+        enabled: row.enabled,
+      })));
+    }
+    if (!scenesResult.error && scenesResult.data && scenesResult.data.length > 0) {
+      setScenes(scenesResult.data.map((row) => ({
+        id: row.id,
+        name: row.name,
+        desc: row.description,
+        icon: row.icon as IconName,
+        color: row.color,
+        active: row.active,
+      })));
+    }
+    if (!rulesResult.error && rulesResult.data && rulesResult.data.length > 0) {
+      setRules(rulesResult.data.map((row) => ({
+        id: row.id,
+        condition: row.condition,
+        action: row.action,
+        enabled: row.enabled,
+      })));
+    }
+    if (!membersResult.error && membersResult.data) {
+      setMembers(membersResult.data.map((row) => ({
+        id: row.id,
+        name: row.name,
+        username: row.username,
+        access: row.access as string[],
+      })));
+    }
+    if (!alertsResult.error && alertsResult.data) {
+      setAlerts(alertsResult.data.map((row) => ({
+        id: row.id,
+        level: row.level as "warning" | "critical",
+        title: row.title,
+        detail: row.detail,
+        time: row.time,
+        read: row.read,
+      })));
+    }
   };
 
   useEffect(() => {
@@ -1939,6 +2050,21 @@ export default function App() {
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "activity_log" }, (payload) => {
         const entry = rowToLog(payload.new as LogRow);
         setLog((prev) => prev.some((l) => l.id === entry.id) ? prev : [entry, ...prev]);
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "schedules" }, () => {
+        void loadData();
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "scenes" }, () => {
+        void loadData();
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "automation_rules" }, () => {
+        void loadData();
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "members" }, () => {
+        void loadData();
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "alerts" }, () => {
+        void loadData();
       })
       .subscribe();
 
@@ -2007,14 +2133,25 @@ export default function App() {
   const simulateSensorMotion = (sensor: Device) => {
     const now = new Date();
     const time = now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
-    setAlerts((prev) => [{
+    const alert: Alert = {
       id: `a${Date.now()}-${alertSeq.current++}`,
       level: "warning",
       title: "Motion detected",
       detail: `${sensor.name} in ${sensor.room}`,
       time,
       read: false,
-    }, ...prev]);
+    };
+    setAlerts((prev) => [alert, ...prev]);
+    supabase.from("alerts").insert({
+      id: alert.id,
+      level: alert.level,
+      title: alert.title,
+      detail: alert.detail,
+      time: alert.time,
+      read: alert.read,
+    }).then(({ error }) => {
+      if (error) console.warn("alert insert failed", error.message);
+    });
     addLog(sensor.name, "Motion detected (simulated)", "Sensor");
     updateDevice(sensor.id, { active: true, online: true, detail: "Motion detected · Just now" });
 
@@ -2061,8 +2198,12 @@ export default function App() {
     });
   };
 
-  const dismissAlert = (id: string) =>
+  const dismissAlert = (id: string) => {
     setAlerts((prev) => prev.map((a) => a.id === id ? { ...a, read: true } : a));
+    supabase.from("alerts").update({ read: true }).eq("id", id).then(({ error }) => {
+      if (error) console.warn("alert dismiss failed", error.message);
+    });
+  };
 
   const handleLogout = () => {
     supabase.auth.signOut();
