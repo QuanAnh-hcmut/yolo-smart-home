@@ -85,3 +85,21 @@ export function formatLogTime(iso: string) {
 export const rowToLog = (r: LogRow) => ({
   id: r.id, time: formatLogTime(r.created_at), device: r.device, action: r.action, user: r.user_name,
 });
+
+// ─── Notifications ────────────────────────────────────────────────────────────
+
+export type NotificationKind = "member_joined" | "access_changed";
+
+export type NotificationRow = {
+  id: string; recipient_id: string; kind: NotificationKind; message: string;
+  created_at: string; read_at: string | null; dismissed_at: string | null;
+};
+
+export type AppNotification = { id: string; kind: NotificationKind; message: string; createdAt: string; read: boolean };
+
+export const rowToNotification = (r: NotificationRow): AppNotification => ({
+  id: r.id, kind: r.kind, message: r.message, createdAt: r.created_at, read: r.read_at !== null,
+});
+
+export type MemberProfileRow = { id: string; username: string; name: string };
+export type DeviceAccessRow = { user_id: string; device_id: string };

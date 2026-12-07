@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { User } from "@supabase/supabase-js";
 import {
-  supabase, signIn, signUp, fetchProfile, rowToDevice, deviceToRow, rowToLog,
-  type DeviceRow, type LogRow,
+  supabase, signIn, signUp, fetchProfile, rowToDevice, deviceToRow, rowToLog, rowToNotification,
+  type DeviceRow, type LogRow, type NotificationRow, type AppNotification,
+  type MemberProfileRow, type DeviceAccessRow,
 } from "./lib/supabase";
 import { useMqtt, type SensorData, type MqttStatus } from "./hooks/useMqtt";
 import { useSensorData } from "./hooks/useSensorData";
@@ -83,13 +84,8 @@ const INIT_RULES: AutoRule[] = [
   { id: "r3", condition: "Motion detected after 22:00", action: "Alert + Lock front door", enabled: false },
 ];
 
-const INIT_MEMBERS: Member[] = [
-  { id: "m1", name: "Mai Nguyen", username: "mai", access: ["lights", "climate"] },
-  { id: "m2", name: "Minh Tran", username: "minh", access: ["lights"] },
-];
-
 const INIT_SCENES: Scene[] = [
-  { id: "easy-morning", name: "Easy morning", desc: "Lights · Climate · Blinds", icon: "sun", color: "bg-amber-500", active: false },
+  { id: "easy-morning", name: "Easy morning", desc: "Lights · Climate · Blinds", icon: "sun", color: "bg-amber-700", active: false },
   { id: "movie-night", name: "Movie night", desc: "Dim lights · Purifier on", icon: "moon", color: "bg-violet-600", active: false },
   { id: "sleep-mode", name: "Sleep mode", desc: "All off · Climate 20°C", icon: "spark", color: "bg-indigo-600", active: false },
   { id: "away-mode", name: "Away mode", desc: "All off · Lock door", icon: "shield", color: "bg-slate-700", active: false },
@@ -153,12 +149,13 @@ function Icon({ name, className = "size-5" }: { name: IconName; className?: stri
 // ─── Switch ───────────────────────────────────────────────────────────────────
 
 function Switch({ checked, onChange, label }: { checked: boolean; onChange: () => void; label: string }) {
+  // 51 x 32 pt visual track inside a 44 pt tall hit region; state shown by knob position, not color alone.
   return (
-    <button type="button" role="switch" aria-checked={checked}
-      aria-label={`${label}: ${checked ? "on" : "off"}`}
+    <button type="button" role="switch" aria-checked={checked} aria-label={label}
       onClick={(e) => { e.stopPropagation(); onChange(); }}
-      className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${checked ? "bg-indigo-600" : "bg-slate-300"}`}>
-      <span className={`absolute top-1 size-5 rounded-full bg-white shadow-sm transition-all ${checked ? "left-6" : "left-1"}`} />
+      className={`relative hit-44 h-8 w-[3.2rem] shrink-0 rounded-full transition-colors ${checked ? "bg-indigo-600" : "bg-track"}`}>
+      <span aria-hidden="true"
+        className={`absolute top-0.5 size-7 rounded-full bg-[#ffffff] shadow transition-all ${checked ? "left-[calc(100%-1.875rem)]" : "left-0.5"}`} />
     </button>
   );
 }
@@ -178,29 +175,29 @@ function BiometricModal({ label, onSuccess, onClose }: { label: string; onSucces
 
   return (
     <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 px-6">
-      <div className="w-full max-w-xs rounded-3xl bg-white p-7 text-center">
+      <div className="w-full max-w-xs rounded-3xl bg-card p-7 text-center">
         <div className={`mx-auto mb-5 grid size-20 place-items-center rounded-full transition-colors
-          ${phase === "done" ? "bg-emerald-100" : phase === "scanning" ? "bg-indigo-100 animate-pulse" : "bg-slate-100"}`}>
+          ${phase === "done" ? "bg-emerald-100" : phase === "scanning" ? "bg-indigo-100 animate-pulse" : "bg-fill"}`}>
           <Icon name={phase === "done" ? "check" : "fingerprint"}
-            className={`size-10 ${phase === "done" ? "text-emerald-600" : phase === "scanning" ? "text-indigo-600" : "text-slate-500"}`} />
+            className={`size-10 ${phase === "done" ? "text-emerald-600" : phase === "scanning" ? "text-accent" : "text-label-2"}`} />
         </div>
         <p className="text-lg font-bold">
           {phase === "done" ? "Verified!" : "Biometric auth"}
         </p>
-        <p className="mt-1 text-sm text-slate-500">{label}</p>
+        <p className="mt-1 text-sm text-label-2">{label}</p>
         {phase === "idle" && (
           <>
             <button onClick={startScan}
               className="mt-5 w-full rounded-2xl bg-indigo-600 py-3 text-sm font-semibold text-white transition active:scale-95">
               Scan fingerprint
             </button>
-            <button onClick={onClose} className="mt-3 w-full rounded-2xl py-2 text-sm font-semibold text-slate-500">
+            <button onClick={onClose} className="mt-3 w-full rounded-2xl py-2 text-sm font-semibold text-label-2">
               Cancel
             </button>
           </>
         )}
         {phase === "scanning" && (
-          <p className="mt-5 text-sm font-medium text-indigo-600 animate-pulse">Scanning...</p>
+          <p className="mt-5 text-sm font-medium text-accent animate-pulse">Scanning...</p>
         )}
       </div>
     </div>
@@ -291,19 +288,19 @@ function DeviceDetailModal({
   };
 
   return (
-    <div className="absolute inset-x-0 bottom-0 z-40 rounded-t-3xl bg-white pb-8 shadow-2xl"
+    <div className="absolute inset-x-0 bottom-0 z-40 rounded-t-3xl bg-card pb-8 shadow-2xl"
       style={{ maxHeight: "80%" }}>
-      <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-slate-100">
+      <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-line-subtle">
         <div className="flex items-center gap-3">
           <span className={`grid size-10 place-items-center rounded-2xl ${device.color}`}>
             <Icon name={device.icon} />
           </span>
           <div>
             <p className="font-bold">{device.name}</p>
-            <p className="text-xs text-slate-500">{local.online ? "Online" : "Offline"}</p>
+            <p className="text-xs text-label-2">{local.online ? "Online" : "Offline"}</p>
           </div>
         </div>
-        <button onClick={onClose} className="grid size-8 place-items-center rounded-full bg-slate-100 text-slate-500">
+        <button type="button" onClick={onClose} aria-label="Close" className="relative hit-44 grid size-8 place-items-center rounded-full bg-fill text-label-2">
           <Icon name="close" className="size-4" />
         </button>
       </div>
@@ -318,24 +315,24 @@ function DeviceDetailModal({
           <div className="space-y-5">
             <div>
               <div className="flex justify-between mb-2">
-                <p className="text-sm font-semibold text-slate-700">Brightness</p>
-                <p className="text-sm font-bold text-indigo-600">{local.brightness}%</p>
+                <p className="text-sm font-semibold text-label">Brightness</p>
+                <p className="text-sm font-bold text-accent">{local.brightness}%</p>
               </div>
               <input type="range" min={0} max={100} value={local.brightness ?? 50}
                 onChange={(e) => setLocal({ ...local, brightness: +e.target.value })}
                 aria-label="Brightness"
                 className="w-full accent-indigo-600" />
-              <div className="flex justify-between mt-1 text-xs text-slate-400">
+              <div className="flex justify-between mt-1 text-xs text-label-3">
                 <span>0%</span><span>100%</span>
               </div>
             </div>
             <div>
-              <p className="mb-2 text-sm font-semibold text-slate-700">LED color (V11)</p>
+              <p className="mb-2 text-sm font-semibold text-label">LED color (V11)</p>
               <div className="flex items-center gap-3">
                 <input type="color" value={ledColor} onChange={(e) => setLedColor(e.target.value)}
                   aria-label="LED color"
-                  className="size-11 cursor-pointer rounded-xl border border-slate-200 bg-white p-1" />
-                <span className="text-sm font-mono text-slate-500">{ledColor}</span>
+                  className="size-11 cursor-pointer rounded-xl border border-line bg-card p-1" />
+                <span className="text-sm font-mono text-label-2">{ledColor}</span>
                 <button type="button" onClick={handleLedColorApply} disabled={!mqttConnected}
                   className="ml-auto rounded-full bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition active:scale-95 disabled:opacity-40">
                   Apply color
@@ -348,28 +345,28 @@ function DeviceDetailModal({
         {device.id === "climate" && (
           <div className="space-y-5">
             <div>
-              <p className="mb-3 text-sm font-semibold text-slate-700">Target temperature</p>
+              <p className="mb-3 text-sm font-semibold text-label">Target temperature</p>
               <div className="flex items-center gap-4">
                 <button onClick={() => setLocal({ ...local, temperature: Math.max(16, (local.temperature ?? 22) - 1) })}
                   aria-label="Decrease temperature"
-                  className="grid size-10 place-items-center rounded-full bg-slate-100 text-slate-700">
+                  className="grid size-10 place-items-center rounded-full bg-fill text-label">
                   <Icon name="minus" className="size-4" />
                 </button>
                 <span className="text-3xl font-bold tabular-nums">{local.temperature}°C</span>
                 <button onClick={() => setLocal({ ...local, temperature: Math.min(30, (local.temperature ?? 22) + 1) })}
                   aria-label="Increase temperature"
-                  className="grid size-10 place-items-center rounded-full bg-slate-100 text-slate-700">
+                  className="grid size-10 place-items-center rounded-full bg-fill text-label">
                   <Icon name="plus" className="size-4" />
                 </button>
               </div>
             </div>
             <div>
-              <p className="mb-3 text-sm font-semibold text-slate-700">Mode</p>
+              <p className="mb-3 text-sm font-semibold text-label">Mode</p>
               <div className="flex flex-wrap gap-2">
                 {CLIMATE_MODES.map((m) => (
                   <button key={m} onClick={() => setLocal({ ...local, mode: m })}
                     className={`rounded-full px-4 py-1.5 text-sm font-semibold capitalize transition
-                      ${local.mode === m ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600"}`}>
+                      ${local.mode === m ? "bg-indigo-600 text-white" : "bg-fill text-label-2"}`}>
                     {m}
                   </button>
                 ))}
@@ -380,12 +377,12 @@ function DeviceDetailModal({
 
         {device.id === "purifier" && (
           <div>
-            <p className="mb-3 text-sm font-semibold text-slate-700">Fan mode</p>
+            <p className="mb-3 text-sm font-semibold text-label">Fan mode</p>
             <div className="grid grid-cols-2 gap-2">
               {PURIFIER_MODES.map((m) => (
                 <button key={m} onClick={() => setLocal({ ...local, mode: m })}
                   className={`rounded-2xl py-3 text-sm font-semibold capitalize transition
-                    ${local.mode === m ? "bg-sky-100 text-sky-700 ring-2 ring-sky-300" : "bg-slate-100 text-slate-600"}`}>
+                    ${local.mode === m ? "bg-sky-100 text-sky-700 ring-2 ring-sky-300" : "bg-fill text-label-2"}`}>
                   {m}
                 </button>
               ))}
@@ -398,11 +395,11 @@ function DeviceDetailModal({
             <div className={`rounded-2xl p-4 text-center ${local.active ? "bg-emerald-50" : "bg-amber-50"}`}>
               <Icon name="lock" className={`mx-auto mb-2 size-8 ${local.active ? "text-emerald-600" : "text-amber-600"}`} />
               <p className="font-bold">{local.active ? "Door is locked" : "Door is unlocked"}</p>
-              <p className="mt-1 text-xs text-slate-500">{local.detail}</p>
+              <p className="mt-1 text-xs text-label-2">{local.detail}</p>
             </div>
             {local.active ? (
               <button onClick={unlockDoor}
-                className="w-full rounded-2xl bg-amber-500 py-3 text-sm font-semibold text-white transition active:scale-95">
+                className="w-full rounded-2xl bg-amber-700 py-3 text-sm font-semibold text-white transition active:scale-95">
                 Unlock (requires biometric)
               </button>
             ) : (
@@ -429,7 +426,7 @@ function DeviceDetailModal({
                   <p className="text-sm font-bold">
                     {motionSimulated ? "Motion event sent" : "Motion detector"}
                   </p>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-label-2">
                     {motionSimulated ? "A new security alert was created." : "Generate a test event for UC-10."}
                   </p>
                 </div>
@@ -445,33 +442,33 @@ function DeviceDetailModal({
 
             <div>
               <div className="mb-2 flex items-center justify-between">
-                <p className="text-sm font-semibold text-slate-700">Temperature</p>
+                <p className="text-sm font-semibold text-label">Temperature</p>
                 <p className="text-sm font-bold text-rose-600">{local.sensorTemperature ?? 24}°C</p>
               </div>
               <input type="range" min={10} max={40} value={local.sensorTemperature ?? 24}
                 onChange={(e) => setLocal({ ...local, sensorTemperature: +e.target.value })}
                 aria-label="Simulated sensor temperature"
                 className="w-full accent-rose-500" />
-              <div className="mt-1 flex justify-between text-xs text-slate-400">
+              <div className="mt-1 flex justify-between text-xs text-label-3">
                 <span>10°C</span><span>40°C</span>
               </div>
             </div>
 
             <div>
               <div className="mb-2 flex items-center justify-between">
-                <p className="text-sm font-semibold text-slate-700">Light level</p>
+                <p className="text-sm font-semibold text-label">Light level</p>
                 <p className="text-sm font-bold text-amber-600">{local.lightLevel ?? 300} lux</p>
               </div>
               <input type="range" min={0} max={1000} step={10} value={local.lightLevel ?? 300}
                 onChange={(e) => setLocal({ ...local, lightLevel: +e.target.value })}
                 aria-label="Simulated sensor light level"
                 className="w-full accent-amber-500" />
-              <div className="mt-1 flex justify-between text-xs text-slate-400">
+              <div className="mt-1 flex justify-between text-xs text-label-3">
                 <span>0 lux</span><span>1,000 lux</span>
               </div>
             </div>
 
-            <div className="rounded-2xl bg-slate-50 p-3 text-xs leading-relaxed text-slate-500">
+            <div className="rounded-2xl bg-card-muted p-3 text-xs leading-relaxed text-label-2">
               Enabled automation rules run when sensor data is applied.
               Try above 28°C or below 50 lux.
             </div>
@@ -480,7 +477,7 @@ function DeviceDetailModal({
 
         {device.id !== "door" && (
           <button onClick={save}
-            className="mt-6 w-full rounded-2xl bg-slate-900 py-3 text-sm font-semibold text-white transition active:scale-95">
+            className="mt-6 w-full rounded-2xl bg-ink py-3 text-sm font-semibold text-on-ink transition active:scale-95">
             {isSensor ? "Apply sensor data" : "Save changes"}
           </button>
         )}
@@ -517,52 +514,52 @@ function ScheduleModal({
   };
 
   return (
-    <div className="absolute inset-x-0 bottom-0 z-40 rounded-t-3xl bg-white pb-8 shadow-2xl">
-      <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-slate-100">
+    <div className="absolute inset-x-0 bottom-0 z-40 rounded-t-3xl bg-card pb-8 shadow-2xl">
+      <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-line-subtle">
         <p className="font-bold">Add schedule</p>
-        <button onClick={onClose} className="grid size-8 place-items-center rounded-full bg-slate-100 text-slate-500">
+        <button type="button" onClick={onClose} aria-label="Close" className="relative hit-44 grid size-8 place-items-center rounded-full bg-fill text-label-2">
           <Icon name="close" className="size-4" />
         </button>
       </div>
       <div className="space-y-4 px-6 pt-5">
         <div>
-          <p className="mb-2 text-sm font-semibold text-slate-700">Device</p>
+          <p className="mb-2 text-sm font-semibold text-label">Device</p>
           <select value={deviceId} onChange={(e) => setDeviceId(e.target.value)}
-            className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            className="w-full rounded-2xl border border-line bg-card px-4 py-2.5 text-base font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500">
             {devices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
         </div>
         <div>
-          <p className="mb-2 text-sm font-semibold text-slate-700">Time</p>
+          <p className="mb-2 text-sm font-semibold text-label">Time</p>
           <input type="time" value={time} onChange={(e) => setTime(e.target.value)}
-            className="w-full rounded-2xl border border-slate-200 px-4 py-2.5 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            className="w-full rounded-2xl border border-line px-4 py-2.5 text-base font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500" />
         </div>
         <div>
-          <p className="mb-2 text-sm font-semibold text-slate-700">Action</p>
+          <p className="mb-2 text-sm font-semibold text-label">Action</p>
           <div className="flex gap-2">
             {(["on", "off"] as const).map((a) => (
               <button key={a} onClick={() => setAction(a)}
                 className={`flex-1 rounded-2xl py-2.5 text-sm font-semibold capitalize transition
-                  ${action === a ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600"}`}>
+                  ${action === a ? "bg-indigo-600 text-white" : "bg-fill text-label-2"}`}>
                 Turn {a}
               </button>
             ))}
           </div>
         </div>
         <div>
-          <p className="mb-2 text-sm font-semibold text-slate-700">Repeat</p>
+          <p className="mb-2 text-sm font-semibold text-label">Repeat</p>
           <div className="flex gap-1">
             {DAYS_SHORT.map((d) => (
               <button key={d} onClick={() => toggleDay(d)}
                 className={`flex-1 rounded-xl py-1.5 text-xs font-semibold transition
-                  ${days.includes(d) ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-500"}`}>
+                  ${days.includes(d) ? "bg-indigo-600 text-white" : "bg-fill text-label-2"}`}>
                 {d[0]}
               </button>
             ))}
           </div>
         </div>
         <button onClick={submit}
-          className="w-full rounded-2xl bg-slate-900 py-3 text-sm font-semibold text-white transition active:scale-95">
+          className="w-full rounded-2xl bg-ink py-3 text-sm font-semibold text-on-ink transition active:scale-95">
           Save schedule
         </button>
       </div>
@@ -670,7 +667,7 @@ function AddDeviceModal({ existingSerials, onSave, onClose }: { existingSerials:
     onSave({
       id: `dev-${Date.now()}`, name: name.trim(),
       detail: `${room} · Offline`, icon: iconForType[type] ?? "wifi",
-      color: colorForType[type] ?? "bg-slate-100 text-slate-700",
+      color: colorForType[type] ?? "bg-fill text-label",
       active: false, online: false, room, type, serial: qr?.serial,
       ...typeSettings[type],
     });
@@ -678,19 +675,19 @@ function AddDeviceModal({ existingSerials, onSave, onClose }: { existingSerials:
   };
 
   return (
-    <div className="absolute inset-x-0 bottom-0 z-40 flex max-h-full flex-col rounded-t-3xl bg-white pb-8 shadow-2xl">
-      <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-slate-100">
+    <div className="absolute inset-x-0 bottom-0 z-40 flex max-h-full flex-col rounded-t-3xl bg-card pb-8 shadow-2xl">
+      <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-line-subtle">
         <p className="font-bold">Add device</p>
-        <button onClick={onClose} className="grid size-8 place-items-center rounded-full bg-slate-100 text-slate-500">
+        <button type="button" onClick={onClose} aria-label="Close" className="relative hit-44 grid size-8 place-items-center rounded-full bg-fill text-label-2">
           <Icon name="close" className="size-4" />
         </button>
       </div>
       <div className="space-y-4 overflow-y-auto px-6 pt-5">
-        <div className="rounded-2xl bg-slate-50 p-4 ring-1 ring-slate-200">
+        <div className="rounded-2xl bg-card-muted p-4 ring-1 ring-line">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Icon name="qr" className="size-4 text-indigo-600" />
-              <p className="text-sm font-semibold text-slate-700">Verify device by QR</p>
+              <Icon name="qr" className="size-4 text-accent" />
+              <p className="text-sm font-semibold text-label">Verify device by QR</p>
             </div>
             {qr?.valid ? (
               <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-700">Verified</span>
@@ -702,20 +699,20 @@ function AddDeviceModal({ existingSerials, onSave, onClose }: { existingSerials:
             )}
           </div>
           {!qr?.valid && !qrOpen && (
-            <p className="mt-2 text-xs text-slate-500">Scan the code on the device to check it meets system requirements before adding.</p>
+            <p className="mt-2 text-xs text-label-2">Scan the code on the device to check it meets system requirements before adding.</p>
           )}
           {qrOpen && (
             <div className="mt-3 space-y-3">
               <div className="relative mx-auto grid aspect-square w-40 place-items-center overflow-hidden rounded-2xl bg-slate-900">
-                <div className="absolute inset-4 rounded-xl border-2 border-dashed border-white/40" />
+                <div className="absolute inset-4 rounded-xl border-2 border-dashed border-card/40" />
                 <Icon name="qr" className="size-12 text-white/30" />
                 {scanning && <div className="qr-scan-line absolute inset-x-4 h-0.5 bg-indigo-400 shadow-[0_0_12px_2px_rgba(129,140,248,0.9)]" />}
               </div>
-              <p className="text-center text-xs text-slate-500">{scanning ? "Reading code…" : "Point at the device label, or pick a sample code"}</p>
+              <p className="text-center text-xs text-label-2">{scanning ? "Reading code…" : "Point at the device label, or pick a sample code"}</p>
               <div className="flex flex-wrap gap-2">
                 {SAMPLE_QR.map((s) => (
                   <button key={s.label} type="button" disabled={scanning} onClick={() => { setManualCode(s.code); runScan(s.code); }}
-                    className="rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 ring-1 ring-slate-200 disabled:opacity-40">
+                    className="rounded-full bg-card px-3 py-1.5 text-xs font-semibold text-label-2 ring-1 ring-line disabled:opacity-40">
                     {s.label}
                   </button>
                 ))}
@@ -724,9 +721,9 @@ function AddDeviceModal({ existingSerials, onSave, onClose }: { existingSerials:
                 <input value={manualCode} onChange={(e) => setManualCode(e.target.value)}
                   placeholder="Or paste device code"
                   aria-label="Device code"
-                  className="min-w-0 flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                  className="min-w-0 flex-1 rounded-xl border border-line px-3 py-2 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                 <button type="button" disabled={scanning || !manualCode.trim()} onClick={() => runScan(manualCode)}
-                  className="rounded-xl bg-slate-900 px-3 text-xs font-semibold text-white disabled:opacity-40">
+                  className="rounded-xl bg-ink px-3 text-xs font-semibold text-on-ink disabled:opacity-40">
                   Check
                 </button>
               </div>
@@ -739,11 +736,11 @@ function AddDeviceModal({ existingSerials, onSave, onClose }: { existingSerials:
                   <span className={`grid size-4 shrink-0 place-items-center rounded-full ${c.ok ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-600"}`}>
                     <Icon name={c.ok ? "check" : "close"} className="size-3" />
                   </span>
-                  <span className={c.ok ? "text-slate-600" : "font-semibold text-rose-600"}>{c.label}</span>
+                  <span className={c.ok ? "text-label-2" : "font-semibold text-rose-600"}>{c.label}</span>
                 </div>
               ))}
               {qr.valid ? (
-                <p className="pt-1 text-xs text-slate-500">{qr.type} · {qr.model} · {qr.serial} · {qr.protocol}</p>
+                <p className="pt-1 text-xs text-label-2">{qr.type} · {qr.model} · {qr.serial} · {qr.protocol}</p>
               ) : (
                 <p className="pt-1 text-xs font-semibold text-rose-600">Device is invalid and cannot be added.</p>
               )}
@@ -751,18 +748,18 @@ function AddDeviceModal({ existingSerials, onSave, onClose }: { existingSerials:
           )}
         </div>
         <div>
-          <p className="mb-2 text-sm font-semibold text-slate-700">Device name</p>
+          <p className="mb-2 text-sm font-semibold text-label">Device name</p>
           <input value={name} onChange={(e) => setName(e.target.value)}
             placeholder="e.g. Bedroom lamp"
-            className="w-full rounded-2xl border border-slate-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            className="w-full rounded-2xl border border-line px-4 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500" />
         </div>
         <div>
-          <p className="mb-2 text-sm font-semibold text-slate-700">Type</p>
+          <p className="mb-2 text-sm font-semibold text-label">Type</p>
           <div className="flex flex-wrap gap-2">
             {DEVICE_TYPES.map((t) => (
               <button key={t} onClick={() => setType(t)}
                 className={`rounded-full px-3 py-1.5 text-xs font-semibold transition
-                  ${type === t ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600"}`}>
+                  ${type === t ? "bg-indigo-600 text-white" : "bg-fill text-label-2"}`}>
                 {t}
               </button>
             ))}
@@ -773,7 +770,7 @@ function AddDeviceModal({ existingSerials, onSave, onClose }: { existingSerials:
             <div className="mb-2 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Icon name="bulb" className="size-4 text-amber-600" />
-                <p className="text-sm font-semibold text-slate-700">Initial brightness</p>
+                <p className="text-sm font-semibold text-label">Initial brightness</p>
               </div>
               <p className="text-sm font-bold text-amber-700">{brightness}%</p>
             </div>
@@ -781,7 +778,7 @@ function AddDeviceModal({ existingSerials, onSave, onClose }: { existingSerials:
               onChange={(e) => setBrightness(+e.target.value)}
               aria-label="Initial light brightness"
               className="w-full accent-amber-500" />
-            <div className="mt-1 flex justify-between text-xs text-slate-400">
+            <div className="mt-1 flex justify-between text-xs text-label-3">
               <span>0%</span><span>100%</span>
             </div>
           </div>
@@ -792,7 +789,7 @@ function AddDeviceModal({ existingSerials, onSave, onClose }: { existingSerials:
               <div className="mb-2 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Icon name="thermometer" className="size-4 text-rose-600" />
-                  <p className="text-sm font-semibold text-slate-700">Target temperature</p>
+                  <p className="text-sm font-semibold text-label">Target temperature</p>
                 </div>
                 <p className="text-sm font-bold text-rose-600">{temperature}°C</p>
               </div>
@@ -800,17 +797,17 @@ function AddDeviceModal({ existingSerials, onSave, onClose }: { existingSerials:
                 onChange={(e) => setTemperature(+e.target.value)}
                 aria-label="Initial climate temperature"
                 className="w-full accent-rose-500" />
-              <div className="mt-1 flex justify-between text-xs text-slate-400">
+              <div className="mt-1 flex justify-between text-xs text-label-3">
                 <span>16°C</span><span>30°C</span>
               </div>
             </div>
             <div>
-              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Mode</p>
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-label-2">Mode</p>
               <div className="flex flex-wrap gap-2">
                 {CLIMATE_MODES.map((mode) => (
                   <button key={mode} type="button" onClick={() => setClimateMode(mode)}
                     className={`rounded-full px-3 py-1.5 text-xs font-semibold capitalize transition ${
-                      climateMode === mode ? "bg-rose-600 text-white" : "bg-white text-slate-600"
+                      climateMode === mode ? "bg-rose-600 text-white" : "bg-card text-label-2"
                     }`}>
                     {mode}
                   </button>
@@ -823,13 +820,13 @@ function AddDeviceModal({ existingSerials, onSave, onClose }: { existingSerials:
           <div className="rounded-2xl bg-sky-50 p-4 ring-1 ring-sky-100">
             <div className="mb-3 flex items-center gap-2">
               <Icon name="air" className="size-4 text-sky-600" />
-              <p className="text-sm font-semibold text-slate-700">Initial fan mode</p>
+              <p className="text-sm font-semibold text-label">Initial fan mode</p>
             </div>
             <div className="grid grid-cols-2 gap-2">
               {PURIFIER_MODES.map((mode) => (
                 <button key={mode} type="button" onClick={() => setPurifierMode(mode)}
                   className={`rounded-xl py-2 text-xs font-semibold capitalize transition ${
-                    purifierMode === mode ? "bg-sky-600 text-white" : "bg-white text-slate-600"
+                    purifierMode === mode ? "bg-sky-600 text-white" : "bg-card text-label-2"
                   }`}>
                   {mode}
                 </button>
@@ -841,13 +838,13 @@ function AddDeviceModal({ existingSerials, onSave, onClose }: { existingSerials:
           <div className="rounded-2xl bg-emerald-50 p-4 ring-1 ring-emerald-100">
             <div className="mb-3 flex items-center gap-2">
               <Icon name="lock" className="size-4 text-emerald-600" />
-              <p className="text-sm font-semibold text-slate-700">Initial lock state</p>
+              <p className="text-sm font-semibold text-label">Initial lock state</p>
             </div>
             <div className="grid grid-cols-2 gap-2">
               {[true, false].map((isLocked) => (
                 <button key={String(isLocked)} type="button" onClick={() => setLocked(isLocked)}
                   className={`rounded-xl py-2.5 text-xs font-semibold transition ${
-                    locked === isLocked ? "bg-emerald-600 text-white" : "bg-white text-slate-600"
+                    locked === isLocked ? "bg-emerald-600 text-white" : "bg-card text-label-2"
                   }`}>
                   {isLocked ? "Locked" : "Unlocked"}
                 </button>
@@ -856,19 +853,19 @@ function AddDeviceModal({ existingSerials, onSave, onClose }: { existingSerials:
           </div>
         )}
         <div>
-          <p className="mb-2 text-sm font-semibold text-slate-700">Room</p>
+          <p className="mb-2 text-sm font-semibold text-label">Room</p>
           <div className="flex flex-wrap gap-2">
             {ROOMS.map((r) => (
               <button key={r} type="button" onClick={() => setRoom(r)}
                 className={`rounded-full px-3 py-1.5 text-xs font-semibold transition
-                  ${room === r ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600"}`}>
+                  ${room === r ? "bg-indigo-600 text-white" : "bg-fill text-label-2"}`}>
                 {r}
               </button>
             ))}
           </div>
         </div>
         <button onClick={submit} disabled={!name.trim() || !qr?.valid}
-          className="w-full rounded-2xl bg-slate-900 py-3 text-sm font-semibold text-white transition active:scale-95 disabled:opacity-40">
+          className="w-full rounded-2xl bg-ink py-3 text-sm font-semibold text-on-ink transition active:scale-95 disabled:opacity-40">
           {qr?.valid ? "Add device" : "Scan QR to enable"}
         </button>
       </div>
@@ -909,26 +906,26 @@ function LoginScreen({
           <Icon name="home" className="size-7" />
         </div>
         <h1 className="text-2xl font-bold tracking-tight">Welcome back</h1>
-        <p className="mt-1 text-sm text-slate-500">Sign in to your smart home</p>
+        <p className="mt-1 text-sm text-label-2">Sign in to your smart home</p>
       </div>
 
       <div className="space-y-3">
         <div>
-          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">Username</label>
+          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-label-2">Username</label>
           <input value={username} onChange={(e) => setUsername(e.target.value)}
             placeholder="alex"
-            className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            className="w-full rounded-2xl border border-line bg-card px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500" />
         </div>
         <div>
-          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">Password</label>
+          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-label-2">Password</label>
           <div className="relative">
             <input type={showPwd ? "text" : "password"} value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••"
-              className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 pr-11 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              className="w-full rounded-2xl border border-line bg-card px-4 py-3 pr-11 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500" />
             <button type="button" onClick={() => setShowPwd(!showPwd)}
               aria-label={showPwd ? "Hide password" : "Show password"}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400">
+              className="hit-44 absolute right-3 top-1/2 -translate-y-1/2 text-label-2">
               <Icon name={showPwd ? "eyeOff" : "eye"} className="size-5" />
             </button>
           </div>
@@ -939,16 +936,16 @@ function LoginScreen({
           {busy ? "Signing in…" : "Sign in"}
         </button>
         <button onClick={onBiometric}
-          className="flex w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 py-3 text-sm font-semibold text-slate-700 transition active:scale-95">
-          <Icon name="fingerprint" className="size-5 text-indigo-600" />
+          className="flex w-full items-center justify-center gap-2 rounded-2xl border border-line py-3 text-sm font-semibold text-label transition active:scale-95">
+          <Icon name="fingerprint" className="size-5 text-accent" />
           Sign in with biometric
         </button>
       </div>
 
       <div className="my-5 flex items-center gap-3">
-        <span className="h-px flex-1 bg-slate-200" />
-        <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">Quick login</span>
-        <span className="h-px flex-1 bg-slate-200" />
+        <span className="h-px flex-1 bg-line" />
+        <span className="text-xs font-semibold uppercase tracking-wide text-label-3">Quick login</span>
+        <span className="h-px flex-1 bg-line" />
       </div>
 
       <div className="grid grid-cols-2 gap-3">
@@ -957,24 +954,24 @@ function LoginScreen({
           <span className="mb-3 grid size-9 place-items-center rounded-xl bg-indigo-600 text-white">
             <Icon name="shield" className="size-4" />
           </span>
-          <span className="block text-sm font-bold text-slate-900">Alex</span>
-          <span className="mt-0.5 block text-xs font-semibold text-indigo-600">Administrator</span>
+          <span className="block text-sm font-bold text-label">Alex</span>
+          <span className="mt-0.5 block text-xs font-semibold text-accent">Administrator</span>
         </button>
         <button type="button" onClick={() => quickLogin("mai")}
           className="rounded-2xl bg-violet-50 p-3 text-left ring-1 ring-violet-100 transition hover:bg-violet-100 active:scale-95">
           <span className="mb-3 grid size-9 place-items-center rounded-xl bg-violet-600 text-white">
             <Icon name="profile" className="size-4" />
           </span>
-          <span className="block text-sm font-bold text-slate-900">Mai</span>
+          <span className="block text-sm font-bold text-label">Mai</span>
           <span className="mt-0.5 block text-xs font-semibold text-violet-600">Member</span>
         </button>
       </div>
 
-      <p className="mt-6 text-center text-sm text-slate-500">
+      <p className="mt-6 text-center text-sm text-label-2">
         {"Don't have an account? "}
-        <button onClick={onRegister} className="font-semibold text-indigo-600">Register</button>
+        <button onClick={onRegister} className="font-semibold text-accent">Register</button>
       </p>
-      <p className="mt-4 text-center text-xs text-slate-400">Demo password: 1234</p>
+      <p className="mt-4 text-center text-xs text-label-3">Demo password: 1234</p>
     </div>
   );
 }
@@ -1006,12 +1003,12 @@ function RegisterScreen({
 
   return (
     <div className="flex h-full flex-col justify-center px-7">
-      <button onClick={onBack} className="mb-6 flex items-center gap-1 text-sm font-semibold text-slate-600">
+      <button onClick={onBack} className="mb-6 flex items-center gap-1 text-sm font-semibold text-label-2">
         <Icon name="arrow" className="size-4 rotate-180" />
         Back to login
       </button>
       <h1 className="text-2xl font-bold tracking-tight">Create account</h1>
-      <p className="mt-1 mb-6 text-sm text-slate-500">Join your smart home system</p>
+      <p className="mt-1 mb-6 text-sm text-label-2">Join your smart home system</p>
 
       <div className="space-y-3">
         {[
@@ -1019,30 +1016,30 @@ function RegisterScreen({
           { label: "Username", value: username, setter: setUsername, placeholder: "alex", type: "text" },
         ].map((field) => (
           <div key={field.label}>
-            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">{field.label}</label>
+            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-label-2">{field.label}</label>
             <input type={field.type} value={field.value} onChange={(e) => field.setter(e.target.value)}
               placeholder={field.placeholder}
-              className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              className="w-full rounded-2xl border border-line bg-card px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500" />
           </div>
         ))}
         <div>
-          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">Password</label>
+          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-label-2">Password</label>
           <div className="relative">
             <input type={showPwd ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)}
               placeholder="Min. 4 characters"
-              className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 pr-11 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              className="w-full rounded-2xl border border-line bg-card px-4 py-3 pr-11 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500" />
             <button type="button" onClick={() => setShowPwd(!showPwd)}
               aria-label={showPwd ? "Hide password" : "Show password"}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400">
+              className="hit-44 absolute right-3 top-1/2 -translate-y-1/2 text-label-2">
               <Icon name={showPwd ? "eyeOff" : "eye"} className="size-5" />
             </button>
           </div>
         </div>
         <div>
-          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">Confirm password</label>
+          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-label-2">Confirm password</label>
           <input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)}
             placeholder="••••••"
-            className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            className="w-full rounded-2xl border border-line bg-card px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500" />
         </div>
         {error && <p className="text-xs font-medium text-red-500">{error}</p>}
         <button onClick={submit} disabled={busy}
@@ -1054,21 +1051,78 @@ function RegisterScreen({
   );
 }
 
+// ─── Notifications ────────────────────────────────────────────────────────────
+
+function timeAgoVi(iso: string): string {
+  const minutes = Math.floor(Math.max(0, Date.now() - new Date(iso).getTime()) / 60000);
+  if (minutes < 1) return "Vừa xong";
+  if (minutes < 60) return `${minutes} phút trước`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} giờ trước`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days} ngày trước`;
+  return new Date(iso).toLocaleDateString("vi-VN");
+}
+
+// Compact list under the bell. "x" hides a notification for this person; the row stays in the database.
+function NotificationPanel({ notifications, onClose, onDismiss, onOpenItem }: {
+  notifications: AppNotification[]; onClose: () => void;
+  onDismiss: (id: string) => void; onOpenItem: (n: AppNotification) => void;
+}) {
+  return (
+    <div className="absolute inset-0 z-30 bg-black/10" onClick={onClose}>
+      <div role="dialog" aria-label="Thông báo" onClick={(e) => e.stopPropagation()}
+        className="absolute right-3 top-[calc(env(safe-area-inset-top)+4.5rem)] flex max-h-[min(26rem,70%)] w-[min(21rem,calc(100%-1.5rem))] flex-col overflow-hidden rounded-2xl bg-card shadow-xl ring-1 ring-line">
+        <p className="px-3.5 pb-1.5 pt-3 text-sm font-bold">Thông báo</p>
+        {notifications.length === 0 ? (
+          <p className="px-3.5 pb-5 pt-2 text-center text-sm text-label-3">Không có thông báo.</p>
+        ) : (
+          <ul className="overflow-y-auto pb-1">
+            {notifications.map((n) => (
+              <li key={n.id} className="flex items-start gap-1 border-t border-line-subtle py-2.5 pl-3.5 pr-1.5">
+                <button type="button" onClick={() => onOpenItem(n)}
+                  className="flex min-w-0 flex-1 items-start gap-2.5 rounded-lg text-left">
+                  <span className={`mt-0.5 grid size-7 shrink-0 place-items-center rounded-full ${
+                    n.kind === "member_joined" ? "bg-indigo-100 text-indigo-700" : "bg-amber-100 text-amber-700"}`}>
+                    <Icon name={n.kind === "member_joined" ? "userPlus" : "shield"} className="size-4" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[13px] leading-snug text-label">{n.message}</span>
+                    <span className="mt-0.5 flex items-center gap-1.5 text-xs text-label-3">
+                      {!n.read && <span aria-hidden="true" className="size-1.5 rounded-full bg-indigo-600" />}
+                      {!n.read && <span className="sr-only">Chưa đọc. </span>}
+                      {timeAgoVi(n.createdAt)}
+                    </span>
+                  </span>
+                </button>
+                <button type="button" onClick={() => onDismiss(n.id)} aria-label="Xóa thông báo"
+                  className="relative hit-44 grid size-7 shrink-0 place-items-center rounded-full text-label-3 transition hover:text-label">
+                  <Icon name="close" className="size-3.5" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ─── Home tab ─────────────────────────────────────────────────────────────────
 
 function HomeTab({
   currentUser, devices, activeRoom, setActiveRoom, sceneActive, setSceneActive,
-  alerts, onToggle, onOpenDetail, sensorData, mqttStatus,
+  notificationCount, onOpenNotifications, onToggle, onOpenDetail, sensorData, mqttStatus,
 }: {
   currentUser: Account; devices: Device[]; activeRoom: string;
   setActiveRoom: (r: string) => void; sceneActive: boolean;
-  setSceneActive: (v: boolean) => void; alerts: Alert[];
+  setSceneActive: (v: boolean) => void;
+  notificationCount: number; onOpenNotifications: () => void;
   onToggle: (id: string) => void; onOpenDetail: (d: Device) => void;
   sensorData: SensorData; mqttStatus: MqttStatus;
 }) {
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
-  const unread = alerts.filter((a) => !a.read).length;
   const roomDevices = devices.filter((d) => d.room === activeRoom);
 
   const tempVal = sensorData.temperature !== null ? `${sensorData.temperature}°C` : "—";
@@ -1081,8 +1135,8 @@ function HomeTab({
       <header className="px-5 pt-7">
         <div className="flex items-center justify-between">
           <div>
-            <p className="text-sm font-medium text-slate-500">{greeting}</p>
-            <p className="mt-1 text-2xl font-bold tracking-tight">Your home, {currentUser.name}</p>
+            <p className="text-sm font-medium text-label-2">{greeting}</p>
+            <p className="mt-1 font-display text-2xl font-bold tracking-tight">Your home, {currentUser.name}</p>
           </div>
           <div className="flex items-center gap-2">
             {/* MQTT status badge */}
@@ -1090,7 +1144,7 @@ function HomeTab({
               mqttStatus === "connected" ? "bg-emerald-100 text-emerald-700"
               : mqttStatus === "connecting" ? "bg-amber-100 text-amber-700 animate-pulse"
               : mqttStatus === "error" ? "bg-red-100 text-red-600"
-              : "bg-slate-100 text-slate-500"
+              : "bg-fill text-label-2"
             }`}>
               <span className={`size-1.5 rounded-full ${
                 mqttStatus === "connected" ? "bg-emerald-500"
@@ -1100,52 +1154,59 @@ function HomeTab({
               {mqttStatus === "connected" ? "YoloHome" : mqttStatus === "connecting" ? "Connecting…" : "Offline"}
             </span>
             <div className="relative">
-              <button type="button" aria-label="Open profile"
-                className="grid size-11 place-items-center rounded-full bg-white text-slate-700 shadow-sm ring-1 ring-slate-200 transition hover:bg-slate-50">
-                <Icon name="profile" />
+              <button type="button" onClick={onOpenNotifications}
+                aria-label={notificationCount > 0 ? `Thông báo, ${notificationCount} chưa đọc` : "Thông báo"}
+                className="grid size-11 place-items-center rounded-full bg-card text-label shadow-sm ring-1 ring-line transition hover:bg-card-muted">
+                <Icon name="bell" />
               </button>
-              {unread > 0 && (
-                <span className="absolute -right-1 -top-1 grid size-5 place-items-center rounded-full bg-red-500 text-white text-xs font-bold">
-                  {unread}
+              {notificationCount > 0 && (
+                <span aria-hidden="true"
+                  className="pointer-events-none absolute -right-1 -top-1 grid min-w-5 place-items-center rounded-full bg-red-500 px-1 text-xs font-bold leading-5 text-white">
+                  {notificationCount > 9 ? "9+" : notificationCount}
                 </span>
               )}
             </div>
           </div>
         </div>
 
-        {/* Sensor data row - live from YoloHome2 MQTT */}
+        {/* Live environment readout: the home screen's signature, fed by the YoloHome2 sensors over MQTT */}
         <div className="mt-4 grid grid-cols-3 gap-2">
           {[
             { label: "Nhiệt độ", value: tempVal, icon: "thermometer" as IconName, bg: "bg-rose-50 text-rose-600", live: isLive && sensorData.temperature !== null },
             { label: "Độ ẩm", value: humVal, icon: "air" as IconName, bg: "bg-sky-50 text-sky-600", live: isLive && sensorData.humidity !== null },
             { label: "Ánh sáng", value: luxVal, icon: "sun" as IconName, bg: "bg-amber-50 text-amber-600", live: isLive && sensorData.lightLevel !== null },
           ].map((s) => (
-            <div key={s.label} className={`rounded-2xl bg-white p-3 shadow-sm ring-1 transition ${s.live ? "ring-emerald-200" : "ring-slate-100"}`}>
-              <span className={`inline-grid size-7 place-items-center rounded-xl ${s.bg} mb-2`}>
-                <Icon name={s.icon} className="size-4" />
-              </span>
-              <p className="text-xs font-bold">{s.value}</p>
-              <p className="text-xs text-slate-400">{s.label}</p>
-              {s.live && <span className="mt-0.5 block text-[10px] font-semibold text-emerald-500">● Live</span>}
+            <div key={s.label} className="rounded-2xl bg-card p-3 shadow-sm ring-1 ring-line-subtle">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span className={`inline-grid size-7 place-items-center rounded-xl ${s.bg}`}>
+                  <Icon name={s.icon} className="size-4" />
+                </span>
+                {s.live && (
+                  <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                    <span aria-hidden="true" className="size-1.5 rounded-full bg-emerald-500" />
+                    Live
+                  </span>
+                )}
+              </div>
+              <p className="mt-2 font-display text-xl font-extrabold leading-none tracking-tight tabular-nums">{s.value}</p>
+              <p className="mt-1 text-xs text-label-2">{s.label}</p>
             </div>
           ))}
         </div>
 
-        <button type="button" onClick={() => setSceneActive(!sceneActive)}
-          className="relative mt-4 w-full overflow-hidden rounded-3xl bg-indigo-600 p-5 text-left text-white shadow-lg shadow-indigo-200 transition active:scale-95">
-          <span className="absolute -right-8 -top-10 size-36 rounded-full bg-indigo-400/40" />
-          <span className="absolute -bottom-16 right-16 size-28 rounded-full bg-violet-500/40" />
+        <button type="button" onClick={() => setSceneActive(!sceneActive)} aria-pressed={sceneActive}
+          className="relative mt-4 w-full overflow-hidden rounded-3xl bg-indigo-600 p-5 text-left text-white shadow-lg shadow-indigo-600/20 transition motion-safe:active:scale-[0.98]">
           <span className="relative flex items-start justify-between">
             <span>
               <span className="flex items-center gap-2 text-sm font-semibold text-indigo-100">
                 <Icon name="spark" className="size-4" />
                 {sceneActive ? "Scene running" : "Suggested scene"}
               </span>
-              <span className="mt-5 block text-2xl font-bold">Easy morning</span>
+              <span className="mt-5 block font-display text-2xl font-bold">Easy morning</span>
               <span className="mt-1 block text-sm text-indigo-100">Lights, climate and blinds</span>
             </span>
             <span className={`grid size-12 place-items-center rounded-full transition
-              ${sceneActive ? "bg-white text-indigo-600" : "bg-white/15 text-white"}`}>
+              ${sceneActive ? "bg-[#ffffff] text-[#4f46e5]" : "bg-white/15 text-white"}`}>
               <Icon name={sceneActive ? "spark" : "arrow"} />
             </span>
           </span>
@@ -1155,15 +1216,15 @@ function HomeTab({
       <section className="mt-7">
         <div className="flex items-end justify-between px-5">
           <div>
-            <p className="text-xl font-bold tracking-tight">My spaces</p>
-            <p className="mt-1 text-sm text-slate-500">{devices.length} devices connected</p>
+            <p className="font-display text-xl font-bold tracking-tight">My spaces</p>
+            <p className="mt-1 text-sm text-label-2">{devices.length} devices connected</p>
           </div>
         </div>
         <div className="mt-4 flex gap-2 overflow-x-auto px-5 pb-1" style={{ scrollbarWidth: "none" }}>
           {ROOMS.map((room) => (
-            <button key={room} type="button" onClick={() => setActiveRoom(room)}
-              className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold transition
-                ${activeRoom === room ? "bg-slate-900 text-white" : "bg-white text-slate-500 ring-1 ring-slate-200 hover:text-slate-800"}`}>
+            <button key={room} type="button" onClick={() => setActiveRoom(room)} aria-pressed={activeRoom === room}
+              className={`min-h-11 shrink-0 rounded-full px-4 py-2 text-sm font-semibold transition
+                ${activeRoom === room ? "bg-ink text-on-ink" : "bg-card text-label-2 ring-1 ring-line hover:text-label"}`}>
               {room}
             </button>
           ))}
@@ -1172,24 +1233,31 @@ function HomeTab({
 
       <section className="mt-5 grid grid-cols-2 gap-3 px-5">
         {roomDevices.length === 0 && (
-          <p className="col-span-2 py-8 text-center text-sm text-slate-400">No devices in this room</p>
+          <p className="col-span-2 py-8 text-center text-sm text-label-3">No devices in this room</p>
         )}
         {roomDevices.map((device) => (
-          <article key={device.id} onClick={() => onOpenDetail(device)}
-            className={`rounded-3xl border p-4 transition cursor-pointer
-              ${device.active ? "border-white bg-white shadow-sm" : "border-slate-200 bg-stone-100"}`}>
-            <div className="flex items-start justify-between">
+          <article key={device.id}
+            className={`relative rounded-3xl border p-4 transition
+              ${device.active ? "border-card bg-card shadow-sm" : "border-line bg-card-muted"}`}>
+            <button type="button" onClick={() => onOpenDetail(device)} aria-label={`${device.name}, details`}
+              className="absolute inset-0 rounded-3xl" />
+            <div className="pointer-events-none relative flex items-start justify-between">
               <div className="relative">
-                <span className={`grid size-10 place-items-center rounded-2xl ${device.color}`}>
+                <button type="button" onClick={() => onToggle(device.id)} aria-pressed={device.active}
+                  aria-label={device.name}
+                  className={`pointer-events-auto grid size-11 place-items-center rounded-2xl transition
+                    ${device.active ? device.color : "bg-fill text-label-2"}`}>
                   <Icon name={device.icon} />
-                </span>
-                <span className={`absolute -bottom-0.5 -right-0.5 size-3 rounded-full border-2 border-white
-                  ${device.online ? "bg-emerald-500" : "bg-slate-300"}`} />
+                </button>
+                <span aria-hidden="true" className={`absolute -bottom-0.5 -right-0.5 size-3 rounded-full border-2 border-card
+                  ${device.online ? "bg-emerald-500" : "bg-track"}`} />
               </div>
-              <Switch checked={device.active} onChange={() => onToggle(device.id)} label={device.name} />
+              <span className="text-xs font-semibold text-label-2">
+                {device.id === "door" ? (device.active ? "Locked" : "Unlocked") : device.active ? "On" : "Off"}
+              </span>
             </div>
-            <p className="mt-5 font-bold">{device.name}</p>
-            <p className="mt-1 truncate text-xs font-medium text-slate-500">
+            <p className="pointer-events-none relative mt-4 font-bold">{device.name}</p>
+            <p className="pointer-events-none relative mt-1 truncate text-xs font-medium text-label-2">
               {device.online ? device.detail : "Offline"}
             </p>
           </article>
@@ -1255,21 +1323,21 @@ function ScenesTab({
       )}
 
       <div className="px-5 pt-7">
-        <p className="text-xl font-bold tracking-tight">Scenes</p>
-        <p className="mt-1 text-sm text-slate-500">Activate a scene to control multiple devices</p>
+        <p className="font-display text-xl font-bold tracking-tight">Scenes</p>
+        <p className="mt-1 text-sm text-label-2">Activate a scene to control multiple devices</p>
       </div>
 
       <section className="mt-5 grid grid-cols-2 gap-3 px-5">
         {scenes.map((scene) => (
           <button key={scene.id} onClick={() => toggleScene(scene.id)}
             className={`rounded-3xl p-4 text-left transition active:scale-95
-              ${scene.active ? `${scene.color} text-white shadow-lg` : "bg-white text-slate-800 shadow-sm ring-1 ring-slate-100"}`}>
+              ${scene.active ? `${scene.color} text-white shadow-lg` : "bg-card text-label shadow-sm ring-1 ring-line-subtle"}`}>
             <span className={`inline-grid size-10 place-items-center rounded-2xl mb-3
-              ${scene.active ? "bg-white/20" : "bg-slate-100"}`}>
-              <Icon name={scene.icon} className={`size-5 ${scene.active ? "text-white" : "text-slate-700"}`} />
+              ${scene.active ? "bg-white/20" : "bg-fill"}`}>
+              <Icon name={scene.icon} className={`size-5 ${scene.active ? "text-white" : "text-label"}`} />
             </span>
             <p className="font-bold text-sm">{scene.name}</p>
-            <p className={`mt-0.5 text-xs ${scene.active ? "text-white/80" : "text-slate-500"}`}>{scene.desc}</p>
+            <p className={`mt-0.5 text-xs ${scene.active ? "text-white/80" : "text-label-2"}`}>{scene.desc}</p>
             {scene.active && (
               <span className="mt-2 inline-block rounded-full bg-white/20 px-2 py-0.5 text-xs font-semibold">Active</span>
             )}
@@ -1281,29 +1349,29 @@ function ScenesTab({
         <div className="flex items-center justify-between mb-4">
           <p className="font-bold">Schedules</p>
           <button onClick={() => setShowScheduleModal(true)}
-            className="flex items-center gap-1 rounded-full bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white">
+            className="flex items-center gap-1 min-h-11 rounded-full bg-ink px-3 py-1.5 text-xs font-semibold text-on-ink">
             <Icon name="plus" className="size-3.5" />
             Add
           </button>
         </div>
         {schedules.length === 0 && (
-          <p className="text-center py-6 text-sm text-slate-400">No schedules yet</p>
+          <p className="text-center py-6 text-sm text-label-3">No schedules yet</p>
         )}
         <div className="space-y-3">
           {schedules.map((s) => (
-            <div key={s.id} className="flex items-center gap-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-100">
-              <span className="grid size-9 place-items-center rounded-xl bg-indigo-50 text-indigo-600">
+            <div key={s.id} className="flex items-center gap-3 rounded-2xl bg-card p-4 shadow-sm ring-1 ring-line-subtle">
+              <span className="grid size-9 place-items-center rounded-xl bg-indigo-50 text-accent">
                 <Icon name="clock" className="size-4" />
               </span>
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-bold truncate">{s.deviceName}</p>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-label-2">
                   Turn {s.action} at {s.time} · {s.days.length === 7 ? "Every day" : s.days.join(", ")}
                 </p>
               </div>
               <Switch checked={s.enabled} onChange={() => toggleSchedule(s.id)} label={`Schedule for ${s.deviceName}`} />
               <button onClick={() => deleteSchedule(s.id)} aria-label="Delete schedule"
-                className="grid size-7 place-items-center rounded-full text-slate-300 hover:text-red-400">
+                className="relative hit-44 grid size-7 place-items-center rounded-full text-label-2 hover:text-red-600">
                 <Icon name="trash" className="size-4" />
               </button>
             </div>
@@ -1316,13 +1384,13 @@ function ScenesTab({
         <div className="space-y-3">
           {rules.map((r) => (
             <div key={r.id} className={`rounded-2xl p-4 ring-1 transition
-              ${r.enabled ? "bg-white ring-slate-100 shadow-sm" : "bg-stone-100 ring-slate-200"}`}>
+              ${r.enabled ? "bg-card ring-line-subtle shadow-sm" : "bg-card-muted ring-line"}`}>
               <div className="flex items-start justify-between gap-3">
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">If</p>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-label-3">If</p>
                   <p className="text-sm font-bold">{r.condition}</p>
-                  <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Then</p>
-                  <p className="text-sm text-slate-700">{r.action}</p>
+                  <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-label-3">Then</p>
+                  <p className="text-sm text-label">{r.action}</p>
                 </div>
                 <Switch checked={r.enabled} onChange={() => toggleRule(r.id)} label={`Rule: ${r.condition}`} />
               </div>
@@ -1391,7 +1459,7 @@ function CameraViewer({ onClose }: { onClose: () => void }) {
           <p className="font-bold">Live camera</p>
           <span className="text-xs text-slate-400">{clock}</span>
         </div>
-        <button onClick={onClose} aria-label="Close camera" className="grid size-8 place-items-center rounded-full bg-white/10">
+        <button onClick={onClose} aria-label="Close camera" className="relative hit-44 grid size-8 place-items-center rounded-full bg-white/10">
           <Icon name="close" className="size-4" />
         </button>
       </div>
@@ -1448,6 +1516,39 @@ function CameraViewer({ onClose }: { onClose: () => void }) {
   );
 }
 
+// ─── Confirm dialog ───────────────────────────────────────────────────────────
+
+function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCancel }: {
+  title: string; message: string; confirmLabel: string; onConfirm: () => void; onCancel: () => void;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onCancel(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onCancel]);
+
+  return (
+    <div className="absolute inset-0 z-50 grid place-items-center bg-black/40 px-8" onClick={onCancel}>
+      <div role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-xs rounded-3xl bg-card p-5 shadow-2xl ring-1 ring-line-subtle">
+        <p id="confirm-title" className="text-base font-bold">{title}</p>
+        <p id="confirm-message" className="mt-1 text-sm text-label-2">{message}</p>
+        <div className="mt-5 flex flex-col gap-2">
+          <button type="button" onClick={onConfirm}
+            className="min-h-11 rounded-2xl bg-red-600 px-4 text-sm font-semibold text-white">
+            {confirmLabel}
+          </button>
+          <button type="button" autoFocus onClick={onCancel}
+            className="min-h-11 rounded-2xl bg-slate-100 px-4 text-sm font-semibold text-slate-700">
+            Cancel
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ─── Devices tab ──────────────────────────────────────────────────────────────
 
 function DevicesTab({
@@ -1461,20 +1562,21 @@ function DevicesTab({
   onDismissAlert: (id: string) => void;
 }) {
   const unread = alerts.filter((a) => !a.read);
+  const [pendingDelete, setPendingDelete] = useState<Device | null>(null);
 
   return (
     <>
       <div className="px-5 pt-7">
         <div className="flex items-center justify-between">
           <div>
-            <p className="text-xl font-bold tracking-tight">Devices</p>
-            <p className="mt-1 text-sm text-slate-500">
+            <p className="font-display text-xl font-bold tracking-tight">Devices</p>
+            <p className="mt-1 text-sm text-label-2">
               {devices.filter((d) => d.online).length} of {devices.length} online
             </p>
           </div>
           {isAdmin && (
             <button onClick={onAddDevice}
-              className="flex items-center gap-1.5 rounded-full bg-slate-900 px-3 py-2 text-xs font-semibold text-white">
+              className="flex items-center gap-1.5 min-h-11 rounded-full bg-ink px-3 py-2 text-xs font-semibold text-on-ink">
               <Icon name="plus" className="size-3.5" />
               Add
             </button>
@@ -1497,16 +1599,18 @@ function DevicesTab({
           {unread.map((a) => (
             <div key={a.id}
               className={`flex gap-3 rounded-2xl p-4 ${a.level === "critical" ? "bg-red-50 ring-1 ring-red-200" : "bg-amber-50 ring-1 ring-amber-200"}`}>
-              <span className={`mt-0.5 shrink-0 ${a.level === "critical" ? "text-red-500" : "text-amber-500"}`}>
+              <span className={`mt-0.5 shrink-0 ${a.level === "critical" ? "text-red-500" : "text-amber-700"}`}>
                 <Icon name="warning" className="size-5" />
               </span>
               <div className="flex-1 min-w-0">
-                <p className="text-sm font-bold">{a.title}</p>
-                <p className="text-xs text-slate-600">{a.detail}</p>
-                <p className="mt-1 text-xs text-slate-400">{a.time}</p>
+                <p className="text-sm font-bold">
+                  <span className="sr-only">{a.level === "critical" ? "Critical: " : "Warning: "}</span>{a.title}
+                </p>
+                <p className="text-xs text-label-2">{a.detail}</p>
+                <p className="mt-1 text-xs text-label-3">{a.time}</p>
               </div>
-              <button onClick={() => onDismissAlert(a.id)} aria-label="Dismiss alert"
-                className="shrink-0 text-slate-400 hover:text-slate-600">
+              <button type="button" onClick={() => onDismissAlert(a.id)} aria-label="Dismiss alert"
+                className="relative hit-44 grid size-8 shrink-0 place-items-center text-label-3 hover:text-label-2">
                 <Icon name="close" className="size-4" />
               </button>
             </div>
@@ -1516,24 +1620,28 @@ function DevicesTab({
 
       <section className="mt-5 space-y-2 px-5">
         {devices.map((device) => (
-          <div key={device.id} onClick={() => onOpenDetail(device)}
-            className="flex cursor-pointer items-center gap-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-100 transition active:bg-slate-50">
-            <div className="relative">
+          <div key={device.id}
+            className="relative flex items-center gap-3 rounded-2xl bg-card p-4 shadow-sm ring-1 ring-line-subtle transition active:bg-card-muted">
+            <button type="button" onClick={() => onOpenDetail(device)} aria-label={`${device.name}, details`}
+              className="absolute inset-0 rounded-2xl" />
+            <div className="pointer-events-none relative">
               <span className={`grid size-10 place-items-center rounded-2xl ${device.color}`}>
                 <Icon name={device.icon} />
               </span>
-              <span className={`absolute -bottom-0.5 -right-0.5 size-3 rounded-full border-2 border-white
-                ${device.online ? "bg-emerald-500" : "bg-slate-300"}`} />
+              <span aria-hidden="true" className={`absolute -bottom-0.5 -right-0.5 size-3 rounded-full border-2 border-card
+                ${device.online ? "bg-emerald-500" : "bg-track"}`} />
             </div>
-            <div className="flex-1 min-w-0">
+            <div className="pointer-events-none relative min-w-0 flex-1">
               <p className="text-sm font-bold">{device.name}</p>
-              <p className="text-xs text-slate-500">{device.room} · {device.online ? device.detail : "Offline"}</p>
+              <p className="text-xs text-label-2">{device.room} · {device.online ? device.detail : "Offline"}</p>
             </div>
-            <Switch checked={device.active} onChange={() => onToggle(device.id)} label={device.name} />
+            <div className="relative">
+              <Switch checked={device.active} onChange={() => onToggle(device.id)} label={device.name} />
+            </div>
             {isAdmin && (
-              <button onClick={(e) => { e.stopPropagation(); onDeleteDevice(device.id); }}
+              <button type="button" onClick={() => setPendingDelete(device)}
                 aria-label={`Delete ${device.name}`}
-                className="grid size-7 place-items-center rounded-full text-slate-200 hover:text-red-400 transition">
+                className="relative hit-44 grid size-8 place-items-center rounded-full text-label-2 transition hover:text-red-600">
                 <Icon name="trash" className="size-4" />
               </button>
             )}
@@ -1544,28 +1652,99 @@ function DevicesTab({
       <section className="mt-7 pb-4">
         <div className="mb-4 flex items-center justify-between px-5">
           <p className="font-bold">Activity log</p>
-          <button type="button" onClick={onOpenLog} className="flex items-center gap-1 text-xs font-semibold text-indigo-600">
+          <button type="button" onClick={onOpenLog} className="flex items-center gap-1 text-xs font-semibold text-accent">
             See all <Icon name="arrow" className="size-3.5" />
           </button>
         </div>
         <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto px-5 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {log.slice(0, 10).map((entry) => (
             <button key={entry.id} type="button" onClick={onOpenLog}
-              className="w-44 shrink-0 snap-start rounded-2xl bg-white p-4 text-left shadow-sm ring-1 ring-slate-100">
+              className="w-44 shrink-0 snap-start rounded-2xl bg-card p-4 text-left shadow-sm ring-1 ring-line-subtle">
               <div className="mb-3 flex items-center justify-between">
-                <span className="grid size-7 place-items-center rounded-xl bg-slate-100 text-slate-500">
+                <span className="grid size-7 place-items-center rounded-xl bg-fill text-label-2">
                   <Icon name="clock" className="size-3.5" />
                 </span>
-                <span className="text-xs font-medium text-slate-400">{entry.time}</span>
+                <span className="text-xs font-medium text-label-3">{entry.time}</span>
               </div>
               <p className="truncate text-sm font-semibold">{entry.device}</p>
-              <p className="mt-0.5 line-clamp-2 min-h-8 text-xs text-slate-500">{entry.action}</p>
-              <p className="mt-2 text-xs text-slate-400">{entry.user}</p>
+              <p className="mt-0.5 line-clamp-2 min-h-8 text-xs text-label-2">{entry.action}</p>
+              <p className="mt-2 text-xs text-label-3">{entry.user}</p>
             </button>
           ))}
         </div>
       </section>
+
+      {pendingDelete && (
+        <ConfirmDialog
+          title={`Delete ${pendingDelete.name}?`}
+          message="This removes the device for everyone in the home. You can add it again later by scanning its code."
+          confirmLabel="Delete device"
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={() => { onDeleteDevice(pendingDelete.id); setPendingDelete(null); }} />
+      )}
     </>
+  );
+}
+
+// Foxit-style pager: First, Previous, [page number input] / total, Next, Last.
+function PagerGlyph({ kind }: { kind: "first" | "prev" | "next" | "last" }) {
+  const paths = {
+    first: <><path d="M7 5v14" /><path d="M17 6l-6 6 6 6" /></>,
+    prev: <path d="M15 6l-6 6 6 6" />,
+    next: <path d="M9 6l6 6-6 6" />,
+    last: <><path d="M17 5v14" /><path d="M7 6l6 6-6 6" /></>,
+  };
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"
+      aria-hidden="true" className="size-5">
+      {paths[kind]}
+    </svg>
+  );
+}
+
+function LogPager({ current, pageCount, onChange }: { current: number; pageCount: number; onChange: (page: number) => void }) {
+  const [draft, setDraft] = useState(String(current));
+  useEffect(() => { setDraft(String(current)); }, [current]);
+
+  const commit = () => {
+    const n = parseInt(draft, 10);
+    if (Number.isNaN(n)) { setDraft(String(current)); return; }
+    const next = Math.min(pageCount, Math.max(1, n));
+    setDraft(String(next));
+    onChange(next);
+  };
+
+  const btn = "grid size-11 max-[359px]:size-10 shrink-0 place-items-center rounded-full bg-card text-label ring-1 ring-line transition disabled:opacity-40";
+  const atStart = current <= 1;
+  const atEnd = current >= pageCount;
+
+  return (
+    <nav aria-label="Log pages" className="flex items-center justify-center gap-1 px-3 pb-[max(2rem,env(safe-area-inset-bottom))] pt-2 min-[360px]:gap-1.5">
+      <button type="button" onClick={() => onChange(1)} disabled={atStart} aria-label="First page" className={btn}>
+        <PagerGlyph kind="first" />
+      </button>
+      <button type="button" onClick={() => onChange(current - 1)} disabled={atStart} aria-label="Previous page" className={btn}>
+        <PagerGlyph kind="prev" />
+      </button>
+
+      <div className="flex items-center gap-1 px-0.5 text-sm font-semibold text-label-2 min-[360px]:gap-1.5 min-[360px]:px-1">
+        <input type="text" inputMode="numeric" pattern="[0-9]*" value={draft}
+          aria-label={`Page number, ${pageCount} pages in total`}
+          onChange={(e) => setDraft(e.target.value.replace(/\D/g, "").slice(0, String(pageCount).length + 1))}
+          onFocus={(e) => e.currentTarget.select()}
+          onBlur={commit}
+          onKeyDown={(e) => { if (e.key === "Enter") { commit(); e.currentTarget.blur(); } }}
+          className="h-11 w-12 rounded-xl border border-line text-center min-[360px]:w-14 text-base font-semibold tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        <span className="tabular-nums" aria-hidden="true">/ {pageCount}</span>
+      </div>
+
+      <button type="button" onClick={() => onChange(current + 1)} disabled={atEnd} aria-label="Next page" className={btn}>
+        <PagerGlyph kind="next" />
+      </button>
+      <button type="button" onClick={() => onChange(pageCount)} disabled={atEnd} aria-label="Last page" className={btn}>
+        <PagerGlyph kind="last" />
+      </button>
+    </nav>
   );
 }
 
@@ -1583,58 +1762,43 @@ function ActivityLogPage({ log, onClose }: { log: LogEntry[]; onClose: () => voi
   const rows = filtered.slice((current - 1) * LOG_PAGE_SIZE, current * LOG_PAGE_SIZE);
 
   return (
-    <div className="absolute inset-0 z-40 flex flex-col bg-stone-50">
+    <div className="absolute inset-0 z-40 flex flex-col bg-canvas">
       <div className="flex items-center gap-3 px-5 pt-6 pb-3">
-        <button onClick={onClose} aria-label="Back" className="grid size-9 place-items-center rounded-full bg-white shadow-sm ring-1 ring-slate-200">
+        <button onClick={onClose} aria-label="Back" className="relative hit-44 grid size-9 place-items-center rounded-full bg-card shadow-sm ring-1 ring-line">
           <Icon name="arrow" className="size-4 rotate-180" />
         </button>
         <div>
           <p className="text-lg font-bold tracking-tight">Activity log</p>
-          <p className="text-xs text-slate-500">{filtered.length} events · page {current} of {pageCount}</p>
+          <p className="text-xs text-label-2">{filtered.length} events · page {current} of {pageCount}</p>
         </div>
       </div>
       <div className="flex gap-2 overflow-x-auto px-5 pb-3 [scrollbar-width:none]">
         {users.map((u) => (
           <button key={u} onClick={() => { setFilter(u); setPage(1); }}
-            className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition ${filter === u ? "bg-indigo-600 text-white" : "bg-white text-slate-600 ring-1 ring-slate-200"}`}>
+            className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition ${filter === u ? "bg-indigo-600 text-white" : "bg-card text-label-2 ring-1 ring-line"}`}>
             {u}
           </button>
         ))}
       </div>
       <div className="flex-1 space-y-2 overflow-y-auto px-5 pb-4">
         {rows.map((entry) => (
-          <div key={entry.id} className="flex items-center gap-3 rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-100">
-            <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-500">
+          <div key={entry.id} className="flex items-center gap-3 rounded-2xl bg-card p-3 shadow-sm ring-1 ring-line-subtle">
+            <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-fill text-label-2">
               <Icon name="clock" className="size-4" />
             </span>
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-semibold">{entry.device}</p>
-              <p className="text-xs text-slate-500">{entry.action}</p>
+              <p className="text-xs text-label-2">{entry.action}</p>
             </div>
             <div className="shrink-0 text-right">
-              <p className="text-xs font-medium text-slate-400">{entry.time}</p>
-              <p className="text-xs text-slate-400">{entry.user}</p>
+              <p className="text-xs font-medium text-label-3">{entry.time}</p>
+              <p className="text-xs text-label-3">{entry.user}</p>
             </div>
           </div>
         ))}
-        {rows.length === 0 && <p className="pt-10 text-center text-sm text-slate-400">No activity yet.</p>}
+        {rows.length === 0 && <p className="pt-10 text-center text-sm text-label-3">No activity yet.</p>}
       </div>
-      <nav aria-label="Log pages" className="flex items-center justify-center gap-2 px-5 pb-8 pt-2">
-        <button onClick={() => setPage(current - 1)} disabled={current === 1} aria-label="Previous page"
-          className="grid size-9 place-items-center rounded-full bg-white ring-1 ring-slate-200 disabled:opacity-40">
-          <Icon name="arrow" className="size-4 rotate-180" />
-        </button>
-        {Array.from({ length: pageCount }, (_, n) => n + 1).map((n) => (
-          <button key={n} onClick={() => setPage(n)} aria-current={n === current ? "page" : undefined}
-            className={`size-9 rounded-full text-sm font-semibold transition ${n === current ? "bg-indigo-600 text-white" : "bg-white text-slate-600 ring-1 ring-slate-200"}`}>
-            {n}
-          </button>
-        ))}
-        <button onClick={() => setPage(current + 1)} disabled={current === pageCount} aria-label="Next page"
-          className="grid size-9 place-items-center rounded-full bg-white ring-1 ring-slate-200 disabled:opacity-40">
-          <Icon name="arrow" className="size-4" />
-        </button>
-      </nav>
+      <LogPager current={current} pageCount={pageCount} onChange={setPage} />
     </div>
   );
 }
@@ -1642,77 +1806,17 @@ function ActivityLogPage({ log, onClose }: { log: LogEntry[]; onClose: () => voi
 // ─── Settings tab ─────────────────────────────────────────────────────────────
 
 function SettingsTab({
-  currentUser, devices, members, setMembers, onLogout,
+  currentUser, devices, members, onToggleAccess, onLogout,
 }: {
   currentUser: Account; devices: Device[]; members: Member[];
-  setMembers: (m: Member[]) => void; onLogout: () => void;
+  onToggleAccess: (memberId: string, deviceId: string) => void; onLogout: () => void;
 }) {
-  const [showAddMember, setShowAddMember] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [newUsername, setNewUsername] = useState("");
-  const [newAccess, setNewAccess] = useState<string[]>([]);
   const [bioEnabled, setBioEnabled] = useState(true);
-
-  const toggleMemberAccess = (memberId: string, deviceId: string) => {
-    setMembers(members.map((m) => {
-      if (m.id !== memberId) return m;
-      const has = m.access.includes(deviceId);
-      return { ...m, access: has ? m.access.filter((a) => a !== deviceId) : [...m.access, deviceId] };
-    }));
-  };
-
-  const removeMember = (id: string) => setMembers(members.filter((m) => m.id !== id));
-
-  const addMember = () => {
-    if (!newName || !newUsername) return;
-    setMembers([...members, { id: `m${Date.now()}`, name: newName, username: newUsername, access: newAccess }]);
-    setNewName(""); setNewUsername(""); setNewAccess([]);
-    setShowAddMember(false);
-  };
 
   return (
     <>
-      {showAddMember && (
-        <div className="absolute inset-x-0 bottom-0 z-40 rounded-t-3xl bg-white pb-8 shadow-2xl">
-          <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-slate-100">
-            <p className="font-bold">Add member</p>
-            <button onClick={() => setShowAddMember(false)}
-              className="grid size-8 place-items-center rounded-full bg-slate-100 text-slate-500">
-              <Icon name="close" className="size-4" />
-            </button>
-          </div>
-          <div className="space-y-4 px-6 pt-5">
-            {[{ label: "Name", value: newName, setter: setNewName, placeholder: "Mai Nguyen" },
-              { label: "Username", value: newUsername, setter: setNewUsername, placeholder: "mai" }].map((f) => (
-              <div key={f.label}>
-                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">{f.label}</label>
-                <input value={f.value} onChange={(e) => f.setter(e.target.value)} placeholder={f.placeholder}
-                  className="w-full rounded-2xl border border-slate-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-              </div>
-            ))}
-            <div>
-              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Device access</p>
-              <div className="space-y-2">
-                {devices.map((d) => (
-                  <label key={d.id} className="flex items-center gap-3 cursor-pointer">
-                    <input type="checkbox" checked={newAccess.includes(d.id)}
-                      onChange={() => setNewAccess(newAccess.includes(d.id) ? newAccess.filter((a) => a !== d.id) : [...newAccess, d.id])}
-                      className="accent-indigo-600" />
-                    <span className="text-sm font-medium">{d.name}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-            <button onClick={addMember} disabled={!newName || !newUsername}
-              className="w-full rounded-2xl bg-slate-900 py-3 text-sm font-semibold text-white disabled:opacity-40">
-              Add member
-            </button>
-          </div>
-        </div>
-      )}
-
       <div className="px-5 pt-7">
-        <p className="text-xl font-bold tracking-tight">Settings</p>
+        <p className="font-display text-xl font-bold tracking-tight">Settings</p>
       </div>
 
       <section className="mx-5 mt-5 rounded-3xl bg-indigo-600 p-5 text-white">
@@ -1735,58 +1839,49 @@ function SettingsTab({
           <div className="mb-4 flex items-end justify-between">
             <div>
               <div className="flex items-center gap-2">
-                <Icon name="users" className="size-5 text-slate-600" />
+                <Icon name="users" className="size-5 text-label-2" />
                 <p className="font-bold">Manage Members</p>
               </div>
-              <p className="mt-1 text-xs text-slate-500">
+              <p className="mt-1 text-xs text-label-2">
                 {members.length} {members.length === 1 ? "member" : "members"} · Device-level access
               </p>
             </div>
-            <button onClick={() => setShowAddMember(true)}
-              className="flex items-center gap-1.5 rounded-full bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white">
-              <Icon name="userPlus" className="size-3.5" />
-              Add
-            </button>
           </div>
 
           <div className="space-y-3">
             {members.length === 0 && (
-              <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-5 text-center">
-                <span className="mx-auto mb-2 grid size-10 place-items-center rounded-full bg-slate-100 text-slate-400">
+              <div className="rounded-2xl border border-dashed border-line bg-card p-5 text-center">
+                <span className="mx-auto mb-2 grid size-10 place-items-center rounded-full bg-fill text-label-3">
                   <Icon name="users" className="size-5" />
                 </span>
-                <p className="text-sm font-semibold text-slate-700">No members yet</p>
-                <p className="mt-1 text-xs text-slate-500">Add a member and choose the devices they can control.</p>
+                <p className="text-sm font-semibold text-label">No members yet</p>
+                <p className="mt-1 text-xs text-label-2">People who register in the app appear here, and you choose the devices they can control.</p>
               </div>
             )}
             {members.map((member) => (
-              <div key={member.id} className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-100">
+              <div key={member.id} className="rounded-2xl bg-card p-4 shadow-sm ring-1 ring-line-subtle">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
-                    <span className="grid size-9 place-items-center rounded-full bg-slate-100 text-slate-600">
+                    <span className="grid size-9 place-items-center rounded-full bg-fill text-label-2">
                       <Icon name="profile" className="size-5" />
                     </span>
                     <div>
                       <p className="text-sm font-bold">{member.name}</p>
-                      <p className="text-xs text-slate-500">@{member.username}</p>
+                      <p className="text-xs text-label-2">@{member.username}</p>
                     </div>
                   </div>
-                  <button onClick={() => removeMember(member.id)} aria-label={`Remove ${member.name}`}
-                    className="grid size-8 place-items-center rounded-full bg-red-50 text-red-500 transition hover:bg-red-100">
-                    <Icon name="trash" className="size-4" />
-                  </button>
                 </div>
-                <div className="mt-3 border-t border-slate-100 pt-3">
+                <div className="mt-3 border-t border-line-subtle pt-3">
                   <div className="mb-2 flex items-center justify-between">
-                    <p className="text-xs font-semibold text-slate-500">Device access</p>
-                    <p className="text-xs text-slate-400">{member.access.length}/{devices.length} enabled</p>
+                    <p className="text-xs font-semibold text-label-2">Device access</p>
+                    <p className="text-xs text-label-3">{member.access.length}/{devices.length} enabled</p>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {devices.map((d) => (
-                      <button key={d.id} onClick={() => toggleMemberAccess(member.id, d.id)}
+                      <button key={d.id} onClick={() => onToggleAccess(member.id, d.id)}
                         aria-pressed={member.access.includes(d.id)}
                         className={`rounded-full px-2.5 py-1 text-xs font-semibold transition
-                          ${member.access.includes(d.id) ? "bg-indigo-100 text-indigo-700" : "bg-slate-100 text-slate-500"}`}>
+                          ${member.access.includes(d.id) ? "bg-indigo-100 text-indigo-700" : "bg-fill text-label-2"}`}>
                         {d.name}
                       </button>
                     ))}
@@ -1800,18 +1895,18 @@ function SettingsTab({
 
       <section className="mt-6 px-5">
         <div className="flex items-center gap-2 mb-4">
-          <Icon name="shield" className="size-5 text-slate-600" />
+          <Icon name="shield" className="size-5 text-label-2" />
           <p className="font-bold">Security</p>
         </div>
-        <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-100">
+        <div className="rounded-2xl bg-card p-4 shadow-sm ring-1 ring-line-subtle">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <span className="grid size-9 place-items-center rounded-xl bg-indigo-50 text-indigo-600">
+              <span className="grid size-9 place-items-center rounded-xl bg-indigo-50 text-accent">
                 <Icon name="fingerprint" className="size-5" />
               </span>
               <div>
                 <p className="text-sm font-bold">Biometric login</p>
-                <p className="text-xs text-slate-500">Fingerprint / Face ID</p>
+                <p className="text-xs text-label-2">Fingerprint / Face ID</p>
               </div>
             </div>
             <Switch checked={bioEnabled} onChange={() => setBioEnabled(!bioEnabled)} label="Biometric login" />
@@ -1853,10 +1948,15 @@ export default function App() {
   const alertSeq = useRef(0);
   const [log, setLog] = useState<LogEntry[]>(INIT_LOG);
   const [alerts, setAlerts] = useState<Alert[]>(INIT_ALERTS);
-  const [members, setMembers] = useState<Member[]>(INIT_MEMBERS);
+  const [members, setMembers] = useState<Member[]>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const isAdminRef = useRef(false);
 
   const [bioAction, setBioAction] = useState<{ label: string; cb: () => void } | null>(null);
   const [showAddDevice, setShowAddDevice] = useState(false);
+  // Shown when a command could not be delivered; stays until dismissed (no timed auto-dismiss).
+  const [notice, setNotice] = useState<string | null>(null);
 
   // ── MQTT (YoloHome2 board) ────────────────────────────────────────────────
   const mqttEnabled = view === "main" && !!currentUser;
@@ -1865,7 +1965,7 @@ export default function App() {
   // Servo opens for 2 s then closes by itself, so show "locked" again shortly after
   const openDoorAndRelock = () => {
     const sent = mqtt.openDoor();
-    window.setTimeout(() => updateDevice("door", { active: true, detail: "Đã khóa" }), 3500);
+    if (sent) window.setTimeout(() => updateDevice("door", { active: true, detail: "Đã khóa" }), 3500);
     return sent;
   };
   useSensorData(sensorData, mqttEnabled && mqttStatus === "connected");
@@ -1898,11 +1998,28 @@ export default function App() {
     };
   }), [devices, mqttStatus, sensorData, now]);
 
+  const loadMembers = async () => {
+    const [pr, acc] = await Promise.all([
+      supabase.from("profiles").select("id, username, name").eq("role", "member").order("created_at"),
+      supabase.from("device_access").select("user_id, device_id"),
+    ]);
+    if (pr.error || acc.error) { console.warn("Could not load members", pr.error?.message ?? acc.error?.message); return; }
+    const access = acc.data as DeviceAccessRow[];
+    setMembers((pr.data as MemberProfileRow[]).map((p) => ({
+      id: p.id, name: p.name, username: p.username,
+      access: access.filter((a) => a.user_id === p.id).map((a) => a.device_id),
+    })));
+  };
+
   const loadData = async () => {
-    const [dev, lg] = await Promise.all([
+    const [dev, lg, nt] = await Promise.all([
       supabase.from("devices").select("*").order("created_at"),
       supabase.from("activity_log").select("*").order("created_at", { ascending: false }).limit(200),
+      supabase.from("notifications").select("*").is("dismissed_at", null).order("created_at", { ascending: false }).limit(50),
     ]);
+    if (nt.error) console.warn("Could not load notifications (did you run supabase/notifications.sql?)", nt.error.message);
+    else setNotifications((nt.data as NotificationRow[]).map(rowToNotification));
+    if (isAdminRef.current) await loadMembers();
     if (dev.error) console.warn("Could not load devices (did you run supabase/schema.sql?)", dev.error.message);
     else setDevices((dev.data as DeviceRow[]).map(rowToDevice) as Device[]);
     if (lg.error) console.warn("Could not load activity log", lg.error.message);
@@ -1921,6 +2038,7 @@ export default function App() {
     if (!authReady) return;
     if (!sessionUser) {
       setCurrentUser(null);
+      setNotifications([]); setMembers([]); setNotifOpen(false); isAdminRef.current = false;
       setView("login");
       return;
     }
@@ -1936,6 +2054,20 @@ export default function App() {
           setDevices((prev) => prev.some((x) => x.id === d.id) ? prev.map((x) => x.id === d.id ? d : x) : [...prev, d]);
         }
       })
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "notifications", filter: `recipient_id=eq.${sessionUser.id}` }, (payload) => {
+        const n = rowToNotification(payload.new as NotificationRow);
+        setNotifications((prev) => prev.some((x) => x.id === n.id) ? prev : [n, ...prev]);
+        if (n.kind === "member_joined") loadMembers();
+      })
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "notifications", filter: `recipient_id=eq.${sessionUser.id}` }, (payload) => {
+        const row = payload.new as NotificationRow;
+        setNotifications((prev) => {
+          if (row.dismissed_at) return prev.filter((x) => x.id !== row.id);
+          const n = rowToNotification(row);
+          const next = prev.some((x) => x.id === n.id) ? prev.map((x) => (x.id === n.id ? n : x)) : [n, ...prev];
+          return next.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        });
+      })
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "activity_log" }, (payload) => {
         const entry = rowToLog(payload.new as LogRow);
         setLog((prev) => prev.some((l) => l.id === entry.id) ? prev : [entry, ...prev]);
@@ -1945,6 +2077,7 @@ export default function App() {
     (async () => {
       const profile = await fetchProfile(sessionUser.id);
       if (cancelled) return;
+      isAdminRef.current = profile?.role === "admin";
       const meta = sessionUser.user_metadata as { name?: string; username?: string };
       setCurrentUser(profile ?? {
         username: meta.username ?? "user", name: meta.name ?? meta.username ?? "User", role: "member",
@@ -1975,8 +2108,14 @@ export default function App() {
     if (id === "door" && !next) {
       openBiometric("Mở cửa bằng vân tay", () => {
         const sent = openDoorAndRelock();
+        if (!sent) {
+          addLog("Cửa trước", "Mở cửa: MQTT chưa kết nối, lệnh chưa gửi", user);
+          setNotice("Can’t reach YoloHome, so the door was not opened. Check the connection and try again.");
+          return;
+        }
+        setNotice(null);
         updateDevice("door", { active: false, detail: "Đang mở… (servo)" });
-        addLog("Cửa trước", sent ? "Mở cửa (sinh trắc học + MQTT V14)" : "Mở cửa: MQTT chưa kết nối, lệnh chưa gửi", user);
+        addLog("Cửa trước", "Mở cửa (sinh trắc học + MQTT V14)", user);
       });
       return;
     }
@@ -1985,7 +2124,14 @@ export default function App() {
     if (id === "lights") sent = mqtt.setLed(next);
     if (id === "purifier") sent = mqtt.setFanSpeed(next ? FAN_SPEED_BY_MODE[d.mode ?? "auto"] ?? 50 : 0);
 
-    addLog(d.name, `${next ? "Turned on" : "Turned off"}${sent ? "" : " (MQTT offline, lệnh chưa gửi)"}`, user);
+    if (!sent) {
+      // Don't show a state the device never reached.
+      addLog(d.name, `${next ? "Turn on" : "Turn off"} not sent (MQTT offline, lệnh chưa gửi)`, user);
+      setNotice(`Can’t reach YoloHome, so ${d.name} was not turned ${next ? "on" : "off"}. Check the connection and try again.`);
+      return;
+    }
+    setNotice(null);
+    addLog(d.name, next ? "Turned on" : "Turned off", user);
     updateDevice(id, { active: next });
   };
 
@@ -2064,12 +2210,70 @@ export default function App() {
   const dismissAlert = (id: string) =>
     setAlerts((prev) => prev.map((a) => a.id === id ? { ...a, read: true } : a));
 
+  const markNotificationsRead = (ids: string[]) => {
+    if (ids.length === 0) return;
+    setNotifications((prev) => prev.map((n) => (ids.includes(n.id) ? { ...n, read: true } : n)));
+    supabase.from("notifications").update({ read_at: new Date().toISOString() }).in("id", ids)
+      .then(({ error }) => { if (error) console.warn("Could not mark notifications read", error.message); });
+  };
+
+  const closeNotifications = () => {
+    setNotifOpen(false);
+    markNotificationsRead(notifications.filter((n) => !n.read).map((n) => n.id));
+  };
+
+  // "Delete" hides the notification for this person; the row is kept in the database (dismissed_at).
+  const dismissNotification = (id: string) => {
+    setNotifications((prev) => prev.filter((n) => n.id !== id));
+    supabase.from("notifications").update({ dismissed_at: new Date().toISOString() }).eq("id", id)
+      .then(({ error }) => {
+        if (error) { console.warn("Could not dismiss notification", error.message); loadData(); }
+      });
+  };
+
+  const openNotification = (n: AppNotification) => {
+    closeNotifications();
+    setActiveNav(n.kind === "member_joined" && currentUser?.role === "admin" ? "Settings" : "Devices");
+  };
+
+  const toggleMemberAccess = async (memberId: string, deviceId: string) => {
+    const member = members.find((m) => m.id === memberId);
+    if (!member) return;
+    const has = member.access.includes(deviceId);
+    setMembers((prev) => prev.map((m) => m.id !== memberId ? m : {
+      ...m, access: has ? m.access.filter((a) => a !== deviceId) : [...m.access, deviceId],
+    }));
+    const { error } = has
+      ? await supabase.from("device_access").delete().eq("user_id", memberId).eq("device_id", deviceId)
+      : await supabase.from("device_access").insert({ user_id: memberId, device_id: deviceId, granted_by: sessionUser?.id });
+    if (error) {
+      console.warn("Could not update device access", error.message);
+      setNotice("Couldn’t save the device access change. Check the connection and try again.");
+      loadMembers();
+    }
+  };
+
   const handleLogout = () => {
     supabase.auth.signOut();
     setActiveNav("Home");
   };
 
   const openBiometric = (label: string, cb: () => void) => setBioAction({ label, cb });
+
+  // Escape closes the top-most layer
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (notifOpen) closeNotifications();
+      else if (bioAction) setBioAction(null);
+      else if (detailDevice) setDetailDevice(null);
+      else if (showAddDevice) setShowAddDevice(false);
+      else if (showLog) setShowLog(false);
+      else if (showCamera) setShowCamera(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [notifOpen, notifications, bioAction, detailDevice, showAddDevice, showLog, showCamera]);
 
   const navItems = [
     { label: "Home" as const, icon: "home" as IconName },
@@ -2079,8 +2283,8 @@ export default function App() {
   ];
 
   return (
-    <main className="h-dvh bg-stone-200 text-slate-950 sm:flex sm:items-center sm:justify-center sm:p-6">
-      <div className="relative mx-auto h-full w-full max-w-md overflow-hidden bg-stone-50 shadow-2xl sm:rounded-4xl sm:border-8 sm:border-slate-900">
+    <main className="h-dvh bg-backdrop text-label sm:flex sm:items-center sm:justify-center sm:p-6">
+      <div className="relative mx-auto h-full w-full max-w-md overflow-hidden bg-canvas shadow-2xl sm:rounded-4xl sm:border-8 sm:border-slate-900">
 
         {bioAction && (
           <BiometricModal label={bioAction.label}
@@ -2089,7 +2293,7 @@ export default function App() {
         )}
 
         {!authReady && (
-          <div className="grid h-full place-items-center text-sm font-semibold text-slate-400">Loading…</div>
+          <div className="grid h-full place-items-center text-sm font-semibold text-label-3">Loading…</div>
         )}
 
         {authReady && view === "login" && (
@@ -2103,11 +2307,13 @@ export default function App() {
 
         {view === "main" && currentUser && (
           <>
-            <div className="h-full overflow-y-auto pb-28">
+            <div className="h-full overflow-y-auto pt-[env(safe-area-inset-top)] pb-[calc(7rem+env(safe-area-inset-bottom))]">
               {activeNav === "Home" && (
                 <HomeTab currentUser={currentUser} devices={liveDevices} activeRoom={activeRoom}
                   setActiveRoom={setActiveRoom} sceneActive={sceneActive} setSceneActive={setSceneActive}
-                  alerts={alerts} onToggle={toggleDevice} onOpenDetail={setDetailDevice}
+                  notificationCount={notifications.filter((n) => !n.read).length}
+                  onOpenNotifications={() => setNotifOpen(true)}
+                  onToggle={toggleDevice} onOpenDetail={setDetailDevice}
                   sensorData={sensorData} mqttStatus={mqttStatus} />
               )}
               {activeNav === "Scenes" && (
@@ -2124,13 +2330,18 @@ export default function App() {
               )}
               {activeNav === "Settings" && (
                 <SettingsTab currentUser={currentUser} devices={liveDevices}
-                  members={members} setMembers={setMembers} onLogout={handleLogout} />
+                  members={members} onToggleAccess={toggleMemberAccess} onLogout={handleLogout} />
               )}
             </div>
 
+            {notifOpen && (
+              <NotificationPanel notifications={notifications} onClose={closeNotifications}
+                onDismiss={dismissNotification} onOpenItem={openNotification} />
+            )}
+
             {detailDevice && (
               <div className="absolute inset-0 z-30 bg-black/20" onClick={() => setDetailDevice(null)}>
-                <div onClick={(e) => e.stopPropagation()}>
+                <div role="dialog" aria-modal="true" aria-label={`${detailDevice.name} details`} onClick={(e) => e.stopPropagation()}>
                   <DeviceDetailModal device={detailDevice} onClose={() => setDetailDevice(null)}
                     onUpdate={updateDevice} onBiometric={openBiometric}
                     onSensorMotion={simulateSensorMotion} onSensorReadings={applySensorReadings}
@@ -2147,7 +2358,7 @@ export default function App() {
 
             {showAddDevice && (
               <div className="absolute inset-0 z-30 bg-black/20" onClick={() => setShowAddDevice(false)}>
-                <div onClick={(e) => e.stopPropagation()}>
+                <div role="dialog" aria-modal="true" aria-label="Add device" onClick={(e) => e.stopPropagation()}>
                   <AddDeviceModal
                     existingSerials={devices.flatMap((d) => (d.serial ? [d.serial] : []))}
                     onSave={(d) => {
@@ -2159,12 +2370,25 @@ export default function App() {
               </div>
             )}
 
+            {notice && (
+              <div role="alert"
+                className="absolute inset-x-4 bottom-[calc(max(1rem,env(safe-area-inset-bottom))+5.25rem)] z-20 flex items-start gap-3 rounded-2xl bg-card p-4 text-sm shadow-lg ring-1 ring-amber-200">
+                <Icon name="warning" className="mt-0.5 size-5 shrink-0 text-amber-700" />
+                <p className="flex-1 font-medium">{notice}</p>
+                <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss"
+                  className="relative hit-44 grid size-8 shrink-0 place-items-center rounded-full bg-fill text-label-2">
+                  <Icon name="close" className="size-4" />
+                </button>
+              </div>
+            )}
+
             <nav aria-label="Primary navigation"
-              className="absolute inset-x-4 bottom-4 flex items-center justify-around rounded-3xl bg-white/95 px-3 py-3 shadow-xl shadow-slate-300/40 ring-1 ring-slate-200 backdrop-blur">
+              className="absolute inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] flex items-center justify-around rounded-3xl bg-card/95 px-3 py-2 shadow-xl shadow-black/10 ring-1 ring-line backdrop-blur">
               {navItems.map((item) => (
-                <button key={item.label} type="button" onClick={() => setActiveNav(item.label)}
-                  className={`flex min-w-16 flex-col items-center gap-1 rounded-2xl px-2 py-1.5 text-xs font-semibold transition
-                    ${activeNav === item.label ? "text-indigo-600" : "text-slate-400 hover:text-slate-700"}`}>
+                <button key={item.label} type="button" onClick={() => { setActiveNav(item.label); setNotice(null); }}
+                  aria-current={activeNav === item.label ? "page" : undefined}
+                  className={`flex min-h-12 min-w-16 flex-col items-center justify-center gap-1 rounded-2xl px-2 text-xs font-semibold transition
+                    ${activeNav === item.label ? "bg-fill text-accent" : "text-label-2 hover:text-label"}`}>
                   <Icon name={item.icon} className="size-5" />
                   {item.label}
                 </button>
