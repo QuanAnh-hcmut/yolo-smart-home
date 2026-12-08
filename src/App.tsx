@@ -4,6 +4,8 @@ import {
   supabase, signIn, signUp, fetchProfile, rowToDevice, deviceToRow, rowToLog,
   type DeviceRow, type LogRow,
 } from "./lib/supabase";
+import { verifyFingerprint, type BioFailure, type BioOwner } from "./lib/biometric";
+import { SAMPLES } from "./mocks/fingerprints";
 import { useMqtt, type SensorData, type MqttStatus } from "./hooks/useMqtt";
 import { useSensorData } from "./hooks/useSensorData";
 
@@ -175,43 +177,141 @@ function Switch({ checked, onChange, label }: { checked: boolean; onChange: () =
 
 // ─── Biometric modal ──────────────────────────────────────────────────────────
 
-function BiometricModal({ label, onSuccess, onClose }: { label: string; onSuccess: () => void; onClose: () => void }) {
-  const [phase, setPhase] = useState<"idle" | "scanning" | "done">("idle");
+const MOCK_API = import.meta.env.VITE_MOCK_API === "true";
 
-  const startScan = () => {
+// Dev only: pick the finger "on the sensor" and, if wanted, a service problem (see src/mocks/handlers.ts).
+function MockSensorPicker() {
+  const read = (key: string, fallback: string) => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
+  const write = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* ignore */ } };
+  const [finger, setFinger] = useState(() => read("mock_finger", "fp-alex"));
+  const [service, setService] = useState(() => read("mock_service", "normal"));
+  const field = "mt-1 w-full rounded-xl border border-line px-3 py-2 text-base font-semibold text-label";
+  return (
+    <div className="mt-5 space-y-3 rounded-2xl bg-fill p-3 text-left text-xs font-semibold text-label-2">
+      <label className="block">
+        Finger on the sensor (dev only)
+        <select value={finger} onChange={(e) => { setFinger(e.target.value); write("mock_finger", e.target.value); }} className={field}>
+          <optgroup label="Registered">
+            {SAMPLES.filter((x) => x.enrolled).map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+          </optgroup>
+          <optgroup label="Not registered">
+            {SAMPLES.filter((x) => !x.enrolled).map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+          </optgroup>
+        </select>
+      </label>
+      <label className="block">
+        Service
+        <select value={service} onChange={(e) => { setService(e.target.value); write("mock_service", e.target.value); }} className={field}>
+          <option value="normal">Normal</option>
+          <option value="slow">Too slow (timeout)</option>
+          <option value="offline">Network error</option>
+          <option value="error503">Server error 503</option>
+        </select>
+      </label>
+    </div>
+  );
+}
+
+type BioPhase = "idle" | "scanning" | "done" | "failed";
+
+function BiometricModal({ label, onSuccess, onClose, onFailure }: {
+  label: string; onSuccess: (owner: BioOwner) => void; onClose: () => void; onFailure?: (reason: BioFailure) => void;
+}) {
+  const [phase, setPhase] = useState<BioPhase>("idle");
+  const [message, setMessage] = useState("");
+  const [step, setStep] = useState("");
+  const [owner, setOwner] = useState<BioOwner | null>(null);
+  const [lockedFor, setLockedFor] = useState(0);
+  const abortRef = useRef<AbortController | null>(null);
+
+  // Cancel any request still in flight when the dialog closes.
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  useEffect(() => {
+    if (lockedFor <= 0) return;
+    const t = setTimeout(() => {
+      setLockedFor((n) => n - 1);
+      if (lockedFor === 1) setMessage("You can try again now.");
+    }, 1000);
+    return () => clearTimeout(t);
+  }, [lockedFor]);
+
+  const startScan = async () => {
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     setPhase("scanning");
-    setTimeout(() => {
+    setMessage("");
+    setStep("Scanning...");
+
+    const result = await verifyFingerprint(label, ctrl.signal, setStep);
+    if (ctrl.signal.aborted) return; // dialog was closed
+
+    if (result.ok) {
+      setOwner(result.owner);
       setPhase("done");
-      setTimeout(onSuccess, 700);
-    }, 1800);
+      setTimeout(() => onSuccess(result.owner), 900);
+      return;
+    }
+    onFailure?.(result.reason);
+    setPhase("failed");
+    if (result.reason === "no_match") {
+      setMessage(result.attemptsLeft
+        ? `Fingerprint not recognised. ${result.attemptsLeft} ${result.attemptsLeft === 1 ? "attempt" : "attempts"} left.`
+        : "Fingerprint not recognised. Try again.");
+    } else if (result.reason === "locked") {
+      setLockedFor(result.retryAfter ?? 30);
+      setMessage("Too many attempts.");
+    } else if (result.reason === "timeout") {
+      setMessage("The check took too long. Try again.");
+    } else if (result.reason === "network") {
+      setMessage("Can’t reach the verification service. Check your connection.");
+    } else if (result.reason === "no_sensor") {
+      setMessage("No fingerprint sensor found on this device.");
+    } else {
+      setMessage("The verification service is unavailable. Try again later.");
+    }
   };
 
+  const locked = lockedFor > 0;
+
   return (
-    <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 px-6">
-      <div className="w-full max-w-xs rounded-3xl bg-card p-7 text-center">
+    <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 px-6" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label="Biometric authentication" onClick={(e) => e.stopPropagation()}
+        className="max-h-full w-full max-w-xs overflow-y-auto rounded-3xl bg-card p-7 text-center">
         <div className={`mx-auto mb-5 grid size-20 place-items-center rounded-full transition-colors
-          ${phase === "done" ? "bg-emerald-100" : phase === "scanning" ? "bg-indigo-100 animate-pulse" : "bg-fill"}`}>
-          <Icon name={phase === "done" ? "check" : "fingerprint"}
-            className={`size-10 ${phase === "done" ? "text-emerald-600" : phase === "scanning" ? "text-accent" : "text-label-2"}`} />
+          ${phase === "done" ? "bg-emerald-100" : phase === "failed" ? "bg-rose-100" : phase === "scanning" ? "bg-indigo-100 animate-pulse" : "bg-fill"}`}>
+          <Icon name={phase === "done" ? "check" : phase === "failed" ? "close" : "fingerprint"}
+            className={`size-10 ${phase === "done" ? "text-emerald-600" : phase === "failed" ? "text-rose-600" : phase === "scanning" ? "text-accent" : "text-label-2"}`} />
         </div>
         <p className="text-lg font-bold">
-          {phase === "done" ? "Verified!" : "Biometric auth"}
+          {phase === "done" ? "Verified!" : phase === "failed" ? "Not verified" : "Biometric auth"}
         </p>
-        <p className="mt-1 text-sm text-label-2">{label}</p>
-        {phase === "idle" && (
+        <p className="mt-1 text-sm text-label-2">
+          {phase === "done" && owner ? `${owner.name} · ${owner.role === "admin" ? "Admin" : "Member"}` : label}
+        </p>
+
+        <div role="status" aria-live="polite" className="min-h-5">
+          {phase === "scanning" && <p className="mt-4 text-sm font-medium text-accent animate-pulse">{step}</p>}
+          {phase === "failed" && (
+            <p className="mt-4 text-sm font-medium text-rose-600">
+              {message}{locked ? ` Try again in ${lockedFor} s.` : ""}
+            </p>
+          )}
+        </div>
+
+        {(phase === "idle" || phase === "failed") && (
           <>
-            <button onClick={startScan}
-              className="mt-5 w-full rounded-2xl bg-indigo-600 py-3 text-sm font-semibold text-white transition active:scale-95">
-              Scan fingerprint
+            <button type="button" onClick={startScan} disabled={locked}
+              className="mt-5 min-h-11 w-full rounded-2xl bg-indigo-600 py-3 text-sm font-semibold text-white transition motion-safe:active:scale-[0.98] disabled:opacity-40">
+              {phase === "failed" ? "Try again" : "Scan fingerprint"}
             </button>
-            <button onClick={onClose} className="mt-3 w-full rounded-2xl py-2 text-sm font-semibold text-label-2">
+            <button type="button" onClick={onClose} className="mt-2 min-h-11 w-full rounded-2xl py-2 text-sm font-semibold text-label-2">
               Cancel
             </button>
           </>
         )}
-        {phase === "scanning" && (
-          <p className="mt-5 text-sm font-medium text-accent animate-pulse">Scanning...</p>
-        )}
+        {MOCK_API && phase !== "done" && <MockSensorPicker />}
       </div>
     </div>
   );
@@ -2094,7 +2194,7 @@ export default function App() {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
 
-  const [bioAction, setBioAction] = useState<{ label: string; cb: () => void } | null>(null);
+  const [bioAction, setBioAction] = useState<{ label: string; cb: () => void; logDevice?: string } | null>(null);
   const [showAddDevice, setShowAddDevice] = useState(false);
   // Shown when a command could not be delivered; stays until dismissed (no timed auto-dismiss).
   const [notice, setNotice] = useState<string | null>(null);
@@ -2335,7 +2435,7 @@ export default function App() {
         setNotice(null);
         updateDevice("door", { active: false, detail: "Đang mở… (servo)" });
         addLog("Cửa trước", "Mở cửa (sinh trắc học + MQTT V14)", user);
-      });
+      }, "Cửa trước");
       return;
     }
 
@@ -2479,7 +2579,7 @@ export default function App() {
     setActiveNav("Home");
   };
 
-  const openBiometric = (label: string, cb: () => void) => setBioAction({ label, cb });
+  const openBiometric = (label: string, cb: () => void, logDevice?: string) => setBioAction({ label, cb, logDevice });
 
   // Escape closes the top-most layer
   useEffect(() => {
@@ -2509,7 +2609,14 @@ export default function App() {
 
         {bioAction && (
           <BiometricModal label={bioAction.label}
-            onSuccess={() => { bioAction.cb(); setBioAction(null); }}
+            onSuccess={(owner) => {
+              if (bioAction.logDevice && currentUser) addLog(bioAction.logDevice, `Vân tay hợp lệ: ${owner.name} (${owner.role})`, currentUser.name);
+              bioAction.cb();
+              setBioAction(null);
+            }}
+            onFailure={(reason) => {
+              if (bioAction.logDevice && currentUser) addLog(bioAction.logDevice, `Mở cửa: vân tay thất bại (${reason})`, currentUser.name);
+            }}
             onClose={() => setBioAction(null)} />
         )}
 
@@ -2566,7 +2673,9 @@ export default function App() {
                   <DeviceDetailModal device={detailDevice} onClose={() => setDetailDevice(null)}
                     onUpdate={updateDevice}
                     onBiometric={(label, action) => {
-                      if (canControlDevice(detailDevice.id)) openBiometric(label, action);
+                      if (canControlDevice(detailDevice.id)) {
+                        openBiometric(label, action, detailDevice.id === "door" ? "Cửa trước" : undefined);
+                      }
                     }}
                     onSensorMotion={(sensor) => {
                       if (canControlDevice(sensor.id)) simulateSensorMotion(sensor);
