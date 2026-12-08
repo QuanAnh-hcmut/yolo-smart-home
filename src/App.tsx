@@ -1,14 +1,22 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { User } from "@supabase/supabase-js";
 import {
-  supabase, signIn, signUp, fetchProfile, rowToDevice, deviceToRow, rowToLog, rowToNotification,
-  type DeviceRow, type LogRow, type NotificationRow, type AppNotification,
-  type MemberProfileRow, type DeviceAccessRow,
+  supabase, signIn, signUp, fetchProfile, rowToDevice, deviceToRow, rowToLog,
+  type DeviceRow, type LogRow,
 } from "./lib/supabase";
 import { useMqtt, type SensorData, type MqttStatus } from "./hooks/useMqtt";
 import { useSensorData } from "./hooks/useSensorData";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
+
+type NotificationRow = {
+  id: string; recipient_id: string; kind: "member_joined" | "access_changed"; message: string;
+  created_at: string; read_at: string | null; dismissed_at: string | null;
+};
+type AppNotification = { id: string; kind: NotificationRow["kind"]; message: string; createdAt: string; read: boolean };
+const rowToNotification = (r: NotificationRow): AppNotification => ({
+  id: r.id, kind: r.kind, message: r.message, createdAt: r.created_at, read: r.read_at !== null,
+});
 
 type IconName =
   | "air" | "arrow" | "bell" | "bulb" | "calendar" | "camera" | "check" | "chevron"
@@ -82,6 +90,11 @@ const INIT_RULES: AutoRule[] = [
   { id: "r1", condition: "Temperature > 28°C", action: "Turn on Climate (cool mode)", enabled: true },
   { id: "r2", condition: "Light level < 50 lux", action: "Turn on Main lights at 60%", enabled: true },
   { id: "r3", condition: "Motion detected after 22:00", action: "Alert + Lock front door", enabled: false },
+];
+
+const INIT_MEMBERS: Member[] = [
+  { id: "m1", name: "Mai Nguyen", username: "mai", access: ["lights", "climate"] },
+  { id: "m2", name: "Minh Tran", username: "minh", access: ["lights"] },
 ];
 
 const INIT_SCENES: Scene[] = [
@@ -1298,17 +1311,41 @@ function ScenesTab({
     const updated = scenes.map((s) => s.id === id ? { ...s, active: !s.active } : s);
     setScenes(updated);
     const scene = scenes.find((s) => s.id === id);
-    if (scene) addLog("Scene", `${scene.active ? "Deactivated" : "Activated"}: ${scene.name}`, userName);
+    if (scene) {
+      const nextActive = !scene.active;
+      supabase.from("scenes").update({ active: nextActive }).eq("id", id).then(({ error }) => {
+        if (error) console.warn("scene update failed", error.message);
+      });
+      addLog("Scene", `${scene.active ? "Deactivated" : "Activated"}: ${scene.name}`, userName);
+    }
   };
 
-  const toggleSchedule = (id: string) =>
-    setSchedules(schedules.map((s) => s.id === id ? { ...s, enabled: !s.enabled } : s));
+  const toggleSchedule = (id: string) => {
+    const schedule = schedules.find((s) => s.id === id);
+    if (!schedule) return;
+    const enabled = !schedule.enabled;
+    setSchedules(schedules.map((s) => s.id === id ? { ...s, enabled } : s));
+    supabase.from("schedules").update({ enabled }).eq("id", id).then(({ error }) => {
+      if (error) console.warn("schedule update failed", error.message);
+    });
+  };
 
-  const deleteSchedule = (id: string) =>
+  const deleteSchedule = (id: string) => {
     setSchedules(schedules.filter((s) => s.id !== id));
+    supabase.from("schedules").delete().eq("id", id).then(({ error }) => {
+      if (error) console.warn("schedule delete failed", error.message);
+    });
+  };
 
-  const toggleRule = (id: string) =>
-    setRules(rules.map((r) => r.id === id ? { ...r, enabled: !r.enabled } : r));
+  const toggleRule = (id: string) => {
+    const rule = rules.find((r) => r.id === id);
+    if (!rule) return;
+    const enabled = !rule.enabled;
+    setRules(rules.map((r) => r.id === id ? { ...r, enabled } : r));
+    supabase.from("automation_rules").update({ enabled }).eq("id", id).then(({ error }) => {
+      if (error) console.warn("automation rule update failed", error.message);
+    });
+  };
 
   return (
     <>
@@ -1316,7 +1353,21 @@ function ScenesTab({
         <div className="absolute inset-0 z-40 bg-black/20" onClick={() => setShowScheduleModal(false)}>
           <div onClick={(e) => e.stopPropagation()}>
             <ScheduleModal devices={devices}
-              onSave={(s) => { setSchedules([...schedules, s]); addLog(s.deviceName, `Schedule added: ${s.time} · ${s.action}`, userName); }}
+              onSave={(s) => {
+                setSchedules([...schedules, s]);
+                supabase.from("schedules").insert({
+                  id: s.id,
+                  device_id: s.deviceId,
+                  device_name: s.deviceName,
+                  action: s.action,
+                  time: s.time,
+                  days: s.days,
+                  enabled: s.enabled,
+                }).then(({ error }) => {
+                  if (error) console.warn("schedule insert failed", error.message);
+                });
+                addLog(s.deviceName, `Schedule added: ${s.time} · ${s.action}`, userName);
+              }}
               onClose={() => setShowScheduleModal(false)} />
           </div>
         </div>
@@ -1806,15 +1857,96 @@ function ActivityLogPage({ log, onClose }: { log: LogEntry[]; onClose: () => voi
 // ─── Settings tab ─────────────────────────────────────────────────────────────
 
 function SettingsTab({
-  currentUser, devices, members, onToggleAccess, onLogout,
+  currentUser, devices, members, setMembers, onLogout,
 }: {
   currentUser: Account; devices: Device[]; members: Member[];
-  onToggleAccess: (memberId: string, deviceId: string) => void; onLogout: () => void;
+  setMembers: (m: Member[]) => void; onLogout: () => void;
 }) {
+  const [showAddMember, setShowAddMember] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newUsername, setNewUsername] = useState("");
+  const [newAccess, setNewAccess] = useState<string[]>([]);
   const [bioEnabled, setBioEnabled] = useState(true);
+
+  const toggleMemberAccess = (memberId: string, deviceId: string) => {
+    const updated = members.map((m) => {
+      if (m.id !== memberId) return m;
+      const has = m.access.includes(deviceId);
+      return { ...m, access: has ? m.access.filter((a) => a !== deviceId) : [...m.access, deviceId] };
+    });
+    const member = updated.find((m) => m.id === memberId);
+    setMembers(updated);
+    if (member) {
+      supabase.from("members").update({ access: member.access }).eq("id", memberId).then(({ error }) => {
+        if (error) console.warn("member access update failed", error.message);
+      });
+    }
+  };
+
+  const removeMember = (id: string) => {
+    setMembers(members.filter((m) => m.id !== id));
+    supabase.from("members").delete().eq("id", id).then(({ error }) => {
+      if (error) console.warn("member delete failed", error.message);
+    });
+  };
+
+  const addMember = () => {
+    if (!newName || !newUsername) return;
+    const member = { id: `m${Date.now()}`, name: newName, username: newUsername, access: newAccess };
+    setMembers([...members, member]);
+    supabase.from("members").insert({
+      id: member.id,
+      name: member.name,
+      username: member.username,
+      access: member.access,
+    }).then(({ error }) => {
+      if (error) console.warn("member insert failed", error.message);
+    });
+    setNewName(""); setNewUsername(""); setNewAccess([]);
+    setShowAddMember(false);
+  };
 
   return (
     <>
+      {showAddMember && (
+        <div className="absolute inset-x-0 bottom-0 z-40 rounded-t-3xl bg-card pb-8 shadow-2xl">
+          <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-line-subtle">
+            <p className="font-bold">Add member</p>
+            <button type="button" onClick={() => setShowAddMember(false)} aria-label="Close"
+              className="relative hit-44 grid size-8 place-items-center rounded-full bg-fill text-label-2">
+              <Icon name="close" className="size-4" />
+            </button>
+          </div>
+          <div className="space-y-4 px-6 pt-5">
+            {[{ label: "Name", value: newName, setter: setNewName, placeholder: "Mai Nguyen" },
+              { label: "Username", value: newUsername, setter: setNewUsername, placeholder: "mai" }].map((f) => (
+              <div key={f.label}>
+                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-label-2">{f.label}</label>
+                <input value={f.value} onChange={(e) => f.setter(e.target.value)} placeholder={f.placeholder}
+                  className="w-full rounded-2xl border border-line px-4 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </div>
+            ))}
+            <div>
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-label-2">Device access</p>
+              <div className="space-y-2">
+                {devices.map((d) => (
+                  <label key={d.id} className="flex items-center gap-3 cursor-pointer">
+                    <input type="checkbox" checked={newAccess.includes(d.id)}
+                      onChange={() => setNewAccess(newAccess.includes(d.id) ? newAccess.filter((a) => a !== d.id) : [...newAccess, d.id])}
+                      className="accent-indigo-600" />
+                    <span className="text-sm font-medium">{d.name}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <button onClick={addMember} disabled={!newName || !newUsername}
+              className="w-full rounded-2xl bg-ink py-3 text-sm font-semibold text-on-ink disabled:opacity-40">
+              Add member
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="px-5 pt-7">
         <p className="font-display text-xl font-bold tracking-tight">Settings</p>
       </div>
@@ -1846,6 +1978,11 @@ function SettingsTab({
                 {members.length} {members.length === 1 ? "member" : "members"} · Device-level access
               </p>
             </div>
+            <button onClick={() => setShowAddMember(true)}
+              className="flex items-center gap-1.5 min-h-11 rounded-full bg-ink px-3 py-1.5 text-xs font-semibold text-on-ink">
+              <Icon name="userPlus" className="size-3.5" />
+              Add
+            </button>
           </div>
 
           <div className="space-y-3">
@@ -1855,7 +1992,7 @@ function SettingsTab({
                   <Icon name="users" className="size-5" />
                 </span>
                 <p className="text-sm font-semibold text-label">No members yet</p>
-                <p className="mt-1 text-xs text-label-2">People who register in the app appear here, and you choose the devices they can control.</p>
+                <p className="mt-1 text-xs text-label-2">Add a member and choose the devices they can control.</p>
               </div>
             )}
             {members.map((member) => (
@@ -1870,6 +2007,10 @@ function SettingsTab({
                       <p className="text-xs text-label-2">@{member.username}</p>
                     </div>
                   </div>
+                  <button onClick={() => removeMember(member.id)} aria-label={`Remove ${member.name}`}
+                    className="relative hit-44 grid size-8 place-items-center rounded-full bg-red-50 text-red-500 transition hover:bg-red-100">
+                    <Icon name="trash" className="size-4" />
+                  </button>
                 </div>
                 <div className="mt-3 border-t border-line-subtle pt-3">
                   <div className="mb-2 flex items-center justify-between">
@@ -1878,7 +2019,7 @@ function SettingsTab({
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {devices.map((d) => (
-                      <button key={d.id} onClick={() => onToggleAccess(member.id, d.id)}
+                      <button key={d.id} onClick={() => toggleMemberAccess(member.id, d.id)}
                         aria-pressed={member.access.includes(d.id)}
                         className={`rounded-full px-2.5 py-1 text-xs font-semibold transition
                           ${member.access.includes(d.id) ? "bg-indigo-100 text-indigo-700" : "bg-fill text-label-2"}`}>
@@ -1948,10 +2089,10 @@ export default function App() {
   const alertSeq = useRef(0);
   const [log, setLog] = useState<LogEntry[]>(INIT_LOG);
   const [alerts, setAlerts] = useState<Alert[]>(INIT_ALERTS);
-  const [members, setMembers] = useState<Member[]>([]);
+  const [members, setMembers] = useState<Member[]>(INIT_MEMBERS);
+  const [membersLoaded, setMembersLoaded] = useState(false);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
-  const isAdminRef = useRef(false);
 
   const [bioAction, setBioAction] = useState<{ label: string; cb: () => void } | null>(null);
   const [showAddDevice, setShowAddDevice] = useState(false);
@@ -1998,32 +2139,85 @@ export default function App() {
     };
   }), [devices, mqttStatus, sensorData, now]);
 
-  const loadMembers = async () => {
-    const [pr, acc] = await Promise.all([
-      supabase.from("profiles").select("id, username, name").eq("role", "member").order("created_at"),
-      supabase.from("device_access").select("user_id, device_id"),
-    ]);
-    if (pr.error || acc.error) { console.warn("Could not load members", pr.error?.message ?? acc.error?.message); return; }
-    const access = acc.data as DeviceAccessRow[];
-    setMembers((pr.data as MemberProfileRow[]).map((p) => ({
-      id: p.id, name: p.name, username: p.username,
-      access: access.filter((a) => a.user_id === p.id).map((a) => a.device_id),
-    })));
+  const canControlDevice = (deviceId: string) => {
+    if (currentUser?.role === "admin") return true;
+    if (!currentUser || !membersLoaded) return false;
+    const username = currentUser.username.trim().toLowerCase();
+    return members.some((member) =>
+      member.username.trim().toLowerCase() === username && member.access.includes(deviceId)
+    );
   };
+  const availableDevices = currentUser?.role === "admin"
+    ? liveDevices
+    : liveDevices.filter((device) => canControlDevice(device.id));
 
   const loadData = async () => {
-    const [dev, lg, nt] = await Promise.all([
+    const [dev, lg, schedulesResult, scenesResult, rulesResult, membersResult, alertsResult, nt] = await Promise.all([
       supabase.from("devices").select("*").order("created_at"),
       supabase.from("activity_log").select("*").order("created_at", { ascending: false }).limit(200),
+      supabase.from("schedules").select("*").order("created_at"),
+      supabase.from("scenes").select("*").order("created_at"),
+      supabase.from("automation_rules").select("*").order("created_at"),
+      supabase.from("members").select("*").order("created_at").order("id"),
+      supabase.from("alerts").select("*").order("created_at", { ascending: false }),
       supabase.from("notifications").select("*").is("dismissed_at", null).order("created_at", { ascending: false }).limit(50),
     ]);
     if (nt.error) console.warn("Could not load notifications (did you run supabase/notifications.sql?)", nt.error.message);
     else setNotifications((nt.data as NotificationRow[]).map(rowToNotification));
-    if (isAdminRef.current) await loadMembers();
     if (dev.error) console.warn("Could not load devices (did you run supabase/schema.sql?)", dev.error.message);
     else setDevices((dev.data as DeviceRow[]).map(rowToDevice) as Device[]);
     if (lg.error) console.warn("Could not load activity log", lg.error.message);
     else setLog((lg.data as LogRow[]).map(rowToLog));
+    if (!schedulesResult.error && schedulesResult.data && schedulesResult.data.length > 0) {
+      setSchedules(schedulesResult.data.map((row) => ({
+        id: row.id,
+        deviceId: row.device_id,
+        deviceName: row.device_name,
+        action: row.action as "on" | "off",
+        time: row.time,
+        days: row.days as string[],
+        enabled: row.enabled,
+      })));
+    }
+    if (!scenesResult.error && scenesResult.data && scenesResult.data.length > 0) {
+      setScenes(scenesResult.data.map((row) => ({
+        id: row.id,
+        name: row.name,
+        desc: row.description,
+        icon: row.icon as IconName,
+        color: row.color,
+        active: row.active,
+      })));
+    }
+    if (!rulesResult.error && rulesResult.data && rulesResult.data.length > 0) {
+      setRules(rulesResult.data.map((row) => ({
+        id: row.id,
+        condition: row.condition,
+        action: row.action,
+        enabled: row.enabled,
+      })));
+    }
+    if (!membersResult.error && membersResult.data) {
+      setMembers(membersResult.data.map((row) => ({
+        id: row.id,
+        name: row.name,
+        username: row.username,
+        access: row.access as string[],
+      })));
+      setMembersLoaded(true);
+    } else if (membersResult.error) {
+      console.warn("Could not load member device access", membersResult.error.message);
+    }
+    if (!alertsResult.error && alertsResult.data) {
+      setAlerts(alertsResult.data.map((row) => ({
+        id: row.id,
+        level: row.level as "warning" | "critical",
+        title: row.title,
+        detail: row.detail,
+        time: row.time,
+        read: row.read,
+      })));
+    }
   };
 
   useEffect(() => {
@@ -2038,10 +2232,12 @@ export default function App() {
     if (!authReady) return;
     if (!sessionUser) {
       setCurrentUser(null);
-      setNotifications([]); setMembers([]); setNotifOpen(false); isAdminRef.current = false;
+      setMembersLoaded(false);
+      setNotifications([]); setNotifOpen(false);
       setView("login");
       return;
     }
+    setMembersLoaded(false);
     let cancelled = false;
     const channel = supabase
       .channel("smart-home")
@@ -2057,7 +2253,6 @@ export default function App() {
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "notifications", filter: `recipient_id=eq.${sessionUser.id}` }, (payload) => {
         const n = rowToNotification(payload.new as NotificationRow);
         setNotifications((prev) => prev.some((x) => x.id === n.id) ? prev : [n, ...prev]);
-        if (n.kind === "member_joined") loadMembers();
       })
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "notifications", filter: `recipient_id=eq.${sessionUser.id}` }, (payload) => {
         const row = payload.new as NotificationRow;
@@ -2072,12 +2267,26 @@ export default function App() {
         const entry = rowToLog(payload.new as LogRow);
         setLog((prev) => prev.some((l) => l.id === entry.id) ? prev : [entry, ...prev]);
       })
+      .on("postgres_changes", { event: "*", schema: "public", table: "schedules" }, () => {
+        void loadData();
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "scenes" }, () => {
+        void loadData();
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "automation_rules" }, () => {
+        void loadData();
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "members" }, () => {
+        void loadData();
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "alerts" }, () => {
+        void loadData();
+      })
       .subscribe();
 
     (async () => {
       const profile = await fetchProfile(sessionUser.id);
       if (cancelled) return;
-      isAdminRef.current = profile?.role === "admin";
       const meta = sessionUser.user_metadata as { name?: string; username?: string };
       setCurrentUser(profile ?? {
         username: meta.username ?? "user", name: meta.name ?? meta.username ?? "User", role: "member",
@@ -2089,6 +2298,12 @@ export default function App() {
     return () => { cancelled = true; supabase.removeChannel(channel); };
   }, [authReady, sessionUser?.id]);
 
+  useEffect(() => {
+    if (detailDevice && currentUser && !canControlDevice(detailDevice.id)) {
+      setDetailDevice(null);
+    }
+  }, [detailDevice, currentUser, members, membersLoaded]);
+
   const addLog = (device: string, action: string, user: string) => {
     const created_at = new Date().toISOString();
     const id = crypto.randomUUID();
@@ -2099,6 +2314,10 @@ export default function App() {
   };
 
   const toggleDevice = (id: string) => {
+    if (!canControlDevice(id)) {
+      setNotice("Bạn chưa được cấp quyền điều khiển thiết bị này.");
+      return;
+    }
     const d = devices.find((dev) => dev.id === id);
     if (!d) return;
     const next = !d.active;
@@ -2136,6 +2355,10 @@ export default function App() {
   };
 
   const updateDevice = (id: string, patch: Partial<Device>) => {
+    if (!canControlDevice(id)) {
+      setNotice("Bạn chưa được cấp quyền điều khiển thiết bị này.");
+      return;
+    }
     setDevices((prev) => prev.map((d) => d.id === id ? { ...d, ...patch } : d));
     const { id: _ignored, ...fields } = patch;
     supabase.from("devices").update(deviceToRow(fields)).eq("id", id).then(({ error }) => {
@@ -2153,14 +2376,25 @@ export default function App() {
   const simulateSensorMotion = (sensor: Device) => {
     const now = new Date();
     const time = now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
-    setAlerts((prev) => [{
+    const alert: Alert = {
       id: `a${Date.now()}-${alertSeq.current++}`,
       level: "warning",
       title: "Motion detected",
       detail: `${sensor.name} in ${sensor.room}`,
       time,
       read: false,
-    }, ...prev]);
+    };
+    setAlerts((prev) => [alert, ...prev]);
+    supabase.from("alerts").insert({
+      id: alert.id,
+      level: alert.level,
+      title: alert.title,
+      detail: alert.detail,
+      time: alert.time,
+      read: alert.read,
+    }).then(({ error }) => {
+      if (error) console.warn("alert insert failed", error.message);
+    });
     addLog(sensor.name, "Motion detected (simulated)", "Sensor");
     updateDevice(sensor.id, { active: true, online: true, detail: "Motion detected · Just now" });
 
@@ -2207,8 +2441,12 @@ export default function App() {
     });
   };
 
-  const dismissAlert = (id: string) =>
+  const dismissAlert = (id: string) => {
     setAlerts((prev) => prev.map((a) => a.id === id ? { ...a, read: true } : a));
+    supabase.from("alerts").update({ read: true }).eq("id", id).then(({ error }) => {
+      if (error) console.warn("alert dismiss failed", error.message);
+    });
+  };
 
   const markNotificationsRead = (ids: string[]) => {
     if (ids.length === 0) return;
@@ -2234,23 +2472,6 @@ export default function App() {
   const openNotification = (n: AppNotification) => {
     closeNotifications();
     setActiveNav(n.kind === "member_joined" && currentUser?.role === "admin" ? "Settings" : "Devices");
-  };
-
-  const toggleMemberAccess = async (memberId: string, deviceId: string) => {
-    const member = members.find((m) => m.id === memberId);
-    if (!member) return;
-    const has = member.access.includes(deviceId);
-    setMembers((prev) => prev.map((m) => m.id !== memberId ? m : {
-      ...m, access: has ? m.access.filter((a) => a !== deviceId) : [...m.access, deviceId],
-    }));
-    const { error } = has
-      ? await supabase.from("device_access").delete().eq("user_id", memberId).eq("device_id", deviceId)
-      : await supabase.from("device_access").insert({ user_id: memberId, device_id: deviceId, granted_by: sessionUser?.id });
-    if (error) {
-      console.warn("Could not update device access", error.message);
-      setNotice("Couldn’t save the device access change. Check the connection and try again.");
-      loadMembers();
-    }
   };
 
   const handleLogout = () => {
@@ -2280,7 +2501,7 @@ export default function App() {
     { label: "Scenes" as const, icon: "moon" as IconName },
     { label: "Devices" as const, icon: "wifi" as IconName },
     { label: "Settings" as const, icon: "settings" as IconName },
-  ];
+  ].filter((item) => item.label !== "Scenes" || currentUser?.role === "admin");
 
   return (
     <main className="h-dvh bg-backdrop text-label sm:flex sm:items-center sm:justify-center sm:p-6">
@@ -2309,20 +2530,20 @@ export default function App() {
           <>
             <div className="h-full overflow-y-auto pt-[env(safe-area-inset-top)] pb-[calc(7rem+env(safe-area-inset-bottom))]">
               {activeNav === "Home" && (
-                <HomeTab currentUser={currentUser} devices={liveDevices} activeRoom={activeRoom}
+                <HomeTab currentUser={currentUser} devices={availableDevices} activeRoom={activeRoom}
                   setActiveRoom={setActiveRoom} sceneActive={sceneActive} setSceneActive={setSceneActive}
                   notificationCount={notifications.filter((n) => !n.read).length}
                   onOpenNotifications={() => setNotifOpen(true)}
                   onToggle={toggleDevice} onOpenDetail={setDetailDevice}
                   sensorData={sensorData} mqttStatus={mqttStatus} />
               )}
-              {activeNav === "Scenes" && (
+              {activeNav === "Scenes" && currentUser.role === "admin" && (
                 <ScenesTab scenes={scenes} setScenes={setScenes} schedules={schedules}
                   setSchedules={setSchedules} rules={rules} setRules={setRules}
-                  devices={liveDevices} addLog={addLog} userName={currentUser.name} />
+                  devices={availableDevices} addLog={addLog} userName={currentUser.name} />
               )}
               {activeNav === "Devices" && (
-                <DevicesTab devices={liveDevices} alerts={alerts} log={log}
+                <DevicesTab devices={availableDevices} alerts={alerts} log={log}
                   isAdmin={currentUser.role === "admin"}
                   onToggle={toggleDevice} onOpenDetail={setDetailDevice} onOpenCamera={() => setShowCamera(true)} onOpenLog={() => setShowLog(true)}
                   onAddDevice={() => setShowAddDevice(true)}
@@ -2330,7 +2551,7 @@ export default function App() {
               )}
               {activeNav === "Settings" && (
                 <SettingsTab currentUser={currentUser} devices={liveDevices}
-                  members={members} onToggleAccess={toggleMemberAccess} onLogout={handleLogout} />
+                  members={members} setMembers={setMembers} onLogout={handleLogout} />
               )}
             </div>
 
@@ -2339,15 +2560,33 @@ export default function App() {
                 onDismiss={dismissNotification} onOpenItem={openNotification} />
             )}
 
-            {detailDevice && (
+            {detailDevice && canControlDevice(detailDevice.id) && (
               <div className="absolute inset-0 z-30 bg-black/20" onClick={() => setDetailDevice(null)}>
                 <div role="dialog" aria-modal="true" aria-label={`${detailDevice.name} details`} onClick={(e) => e.stopPropagation()}>
                   <DeviceDetailModal device={detailDevice} onClose={() => setDetailDevice(null)}
-                    onUpdate={updateDevice} onBiometric={openBiometric}
-                    onSensorMotion={simulateSensorMotion} onSensorReadings={applySensorReadings}
+                    onUpdate={updateDevice}
+                    onBiometric={(label, action) => {
+                      if (canControlDevice(detailDevice.id)) openBiometric(label, action);
+                    }}
+                    onSensorMotion={(sensor) => {
+                      if (canControlDevice(sensor.id)) simulateSensorMotion(sensor);
+                    }}
+                    onSensorReadings={(sensor, temperature, lightLevel) => {
+                      if (canControlDevice(sensor.id)) applySensorReadings(sensor, temperature, lightLevel);
+                    }}
                     addLog={addLog} userName={currentUser.name}
-                    onMqttLed={mqtt.setLed} onMqttLedColor={mqtt.setLedColor}
-                    onMqttFanSpeed={mqtt.setFanSpeed} onMqttDoorOpen={openDoorAndRelock}
+                    onMqttLed={(on) => {
+                      if (canControlDevice(detailDevice.id)) mqtt.setLed(on);
+                    }}
+                    onMqttLedColor={(color) => {
+                      if (canControlDevice(detailDevice.id)) mqtt.setLedColor(color);
+                    }}
+                    onMqttFanSpeed={(speed) => {
+                      if (canControlDevice(detailDevice.id)) mqtt.setFanSpeed(speed);
+                    }}
+                    onMqttDoorOpen={() => {
+                      if (canControlDevice("door")) openDoorAndRelock();
+                    }}
                     mqttConnected={mqttStatus === "connected"} />
                 </div>
               </div>

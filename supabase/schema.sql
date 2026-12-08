@@ -79,7 +79,6 @@ create policy "profiles read" on public.profiles for select to authenticated usi
 drop policy if exists "devices read" on public.devices;
 create policy "devices read" on public.devices for select to authenticated using (true);
 drop policy if exists "devices update" on public.devices;
-create policy "devices update" on public.devices for update to authenticated using (true) with check (true);
 drop policy if exists "devices insert admin" on public.devices;
 create policy "devices insert admin" on public.devices for insert to authenticated with check (public.is_admin());
 drop policy if exists "devices delete admin" on public.devices;
@@ -90,8 +89,14 @@ create policy "log read" on public.activity_log for select to authenticated usin
 drop policy if exists "log insert" on public.activity_log;
 create policy "log insert" on public.activity_log for insert to authenticated with check (true);
 
-alter publication supabase_realtime add table public.devices;
-alter publication supabase_realtime add table public.activity_log;
+do $$ begin
+  alter publication supabase_realtime add table public.devices;
+exception when duplicate_object then null;
+end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.activity_log;
+exception when duplicate_object then null;
+end $$;
 
 insert into public.devices (id, name, detail, icon, color, active, online, brightness, temperature, mode, room) values
   ('lights', 'Main lights', '4 bulbs · 68%', 'bulb', 'bg-amber-100 text-amber-700', true, true, 68, null, null, 'Living room'),
@@ -155,3 +160,285 @@ update public.devices set name = 'Front door (V14)', mqtt_topic_pub = 'V14' wher
 insert into public.devices (id, name, detail, icon, color, active, online, type, room, mqtt_topic_sub) values
   ('yolo-sensor', 'YoloHome Sensor', 'Chờ kết nối MQTT…', 'wifi', 'bg-violet-100 text-violet-700', false, false, 'Sensor', 'Living room', 'V1,V2,V3')
 on conflict (id) do update set mqtt_topic_sub = excluded.mqtt_topic_sub;
+
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Persistent app data (safe to run again)
+-- ════════════════════════════════════════════════════════════════════════════
+
+create table if not exists public.schedules (
+  id text primary key,
+  device_id text not null,
+  device_name text not null,
+  action text not null check (action in ('on', 'off')),
+  time text not null,
+  days text[] not null default '{}',
+  enabled boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.scenes (
+  id text primary key,
+  name text not null,
+  description text not null,
+  icon text not null,
+  color text not null,
+  active boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.automation_rules (
+  id text primary key,
+  condition text not null,
+  action text not null,
+  enabled boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.members (
+  id text primary key,
+  name text not null,
+  username text not null unique,
+  access text[] not null default '{}',
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.alerts (
+  id text primary key,
+  level text not null check (level in ('warning', 'critical')),
+  title text not null,
+  detail text not null,
+  time text not null,
+  read boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+alter table public.schedules enable row level security;
+alter table public.scenes enable row level security;
+alter table public.automation_rules enable row level security;
+alter table public.members enable row level security;
+alter table public.alerts enable row level security;
+
+drop policy if exists "schedules read" on public.schedules;
+create policy "schedules read" on public.schedules for select to authenticated using (true);
+drop policy if exists "schedules write" on public.schedules;
+create policy "schedules write" on public.schedules for all to authenticated
+  using (true) with check (true);
+
+drop policy if exists "scenes read" on public.scenes;
+create policy "scenes read" on public.scenes for select to authenticated using (true);
+drop policy if exists "scenes write" on public.scenes;
+create policy "scenes write" on public.scenes for all to authenticated
+  using (true) with check (true);
+
+drop policy if exists "rules read" on public.automation_rules;
+create policy "rules read" on public.automation_rules for select to authenticated using (true);
+drop policy if exists "rules write" on public.automation_rules;
+create policy "rules write" on public.automation_rules for all to authenticated
+  using (true) with check (true);
+
+drop policy if exists "members read" on public.members;
+create policy "members read" on public.members for select to authenticated
+  using (
+    public.is_admin()
+    or lower(username) = lower((select p.username from public.profiles p where p.id = auth.uid()))
+  );
+create policy "devices update" on public.devices for update to authenticated
+  using (
+    public.is_admin()
+    or exists (
+      select 1
+      from public.members 
+      join public.profiles p on lower(p.username) = lower(m.username)
+      where p.id = auth.uid() and public.devices.id = any(m.access)
+    )
+  )
+  with check (
+    public.is_admin()
+    or exists (
+      select 1
+      from public.members m
+      join public.profiles p on lower(p.username) = lower(m.username)
+      where p.id = auth.uid() and public.devices.id = any(m.access)
+    )
+  );
+drop policy if exists "members write" on public.members;
+create policy "members write" on public.members for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists "alerts read" on public.alerts;
+create policy "alerts read" on public.alerts for select to authenticated using (true);
+drop policy if exists "alerts write" on public.alerts;
+create policy "alerts write" on public.alerts for all to authenticated
+  using (true) with check (true);
+
+do $$ begin
+  alter publication supabase_realtime add table public.schedules;
+exception when duplicate_object then null;
+end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.scenes;
+exception when duplicate_object then null;
+end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.automation_rules;
+exception when duplicate_object then null;
+end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.members;
+exception when duplicate_object then null;
+end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.alerts;
+exception when duplicate_object then null;
+end $$;
+
+insert into public.schedules (id, device_id, device_name, action, time, days, enabled) values
+  ('s1', 'lights', 'Main lights', 'off', '23:00', array['Mon','Tue','Wed','Thu','Fri','Sat','Sun'], true),
+  ('s2', 'climate', 'Climate', 'on', '06:30', array['Mon','Tue','Wed','Thu','Fri'], true)
+on conflict (id) do nothing;
+
+insert into public.scenes (id, name, description, icon, color, active) values
+  ('easy-morning', 'Easy morning', 'Lights · Climate · Blinds', 'sun', 'bg-amber-500', false),
+  ('movie-night', 'Movie night', 'Dim lights · Purifier on', 'moon', 'bg-violet-600', false),
+  ('sleep-mode', 'Sleep mode', 'All off · Climate 20°C', 'spark', 'bg-indigo-600', false),
+  ('away-mode', 'Away mode', 'All off · Lock door', 'shield', 'bg-slate-700', false)
+on conflict (id) do nothing;
+
+insert into public.automation_rules (id, condition, action, enabled) values
+  ('r1', 'Temperature > 28°C', 'Turn on Climate (cool mode)', true),
+  ('r2', 'Light level < 50 lux', 'Turn on Main lights at 60%', true),
+  ('r3', 'Motion detected after 22:00', 'Alert + Lock front door', false)
+on conflict (id) do nothing;
+
+insert into public.members (id, name, username, access) values
+  ('m1', 'Mai Nguyen', 'mai', array['lights','climate']),
+  ('m2', 'Minh Tran', 'minh', array['lights'])
+on conflict (id) do nothing;
+
+insert into public.alerts (id, level, title, detail, time, read) values
+  ('a1', 'warning', 'Motion detected', 'PIR sensor at front entrance', '09:05', false),
+  ('a2', 'critical', 'Air purifier offline', 'Lost connection since 08:30', '08:30', false)
+on conflict (id) do nothing;
+
+##################################################################################################
+
+##################################################################################################
+-- Notifications for Yolo Home. Run once in Supabase Dashboard -> SQL Editor (safe to run again).
+-- Run AFTER schema.sql (needs profiles, members, scenes and is_admin()).
+--
+--   * A new member registers  -> they appear in Settings (table `members`) and every admin gets a notification.
+--   * An admin changes a member's device access (members.access) -> that member gets a notification.
+--   * "Deleting" a notification in the app only sets dismissed_at; the row stays in the database.
+
+-- 1. Notifications table
+create table if not exists public.notifications (
+  id uuid primary key default gen_random_uuid(),
+  recipient_id uuid not null references public.profiles(id) on delete cascade,
+  kind text not null check (kind in ('member_joined', 'access_changed')),
+  message text not null,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  read_at timestamptz,
+  dismissed_at timestamptz
+);
+create index if not exists notifications_recipient_idx
+  on public.notifications (recipient_id, created_at desc);
+
+alter table public.notifications enable row level security;
+drop policy if exists "notifications read own" on public.notifications;
+create policy "notifications read own" on public.notifications for select to authenticated
+  using (recipient_id = auth.uid());
+drop policy if exists "notifications update own" on public.notifications;
+create policy "notifications update own" on public.notifications for update to authenticated
+  using (recipient_id = auth.uid()) with check (recipient_id = auth.uid());
+
+-- The app may only change read_at / dismissed_at. Rows are created by the triggers below, never by the app.
+revoke insert, update, delete on public.notifications from anon, authenticated;
+grant select on public.notifications to authenticated;
+grant update (read_at, dismissed_at) on public.notifications to authenticated;
+
+-- 2. A new member registers -> add them to `members` (so the admin can grant devices) and notify every admin
+create or replace function public.notify_admins_member_joined()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.role = 'member' then
+    insert into public.members (id, name, username, access)
+    values (new.id::text, new.name, new.username, '{}')
+    on conflict (username) do nothing;
+
+    insert into public.notifications (recipient_id, kind, message, data)
+    select p.id, 'member_joined',
+      'Thành viên mới ' || new.name || ' đã được thêm vào Yolo Home. Xem và cấp quyền truy cập thiết bị.',
+      jsonb_build_object('member_id', new.id, 'username', new.username)
+    from public.profiles p
+    where p.role = 'admin' and p.id <> new.id;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_profile_created_notify on public.profiles;
+create trigger on_profile_created_notify
+  after insert on public.profiles
+  for each row execute function public.notify_admins_member_joined();
+
+-- Members who registered before this script ran: make sure they are listed in Settings
+insert into public.members (id, name, username, access)
+select p.id::text, p.name, p.username, '{}' from public.profiles p where p.role = 'member'
+on conflict (username) do nothing;
+
+-- 3. An admin changes a member's device access -> notify that member (matched by username).
+--    Several quick changes within 10 minutes update one notification instead of stacking up.
+create or replace function public.notify_member_access_changed()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  uid uuid;
+begin
+  select id into uid from public.profiles where username = new.username;
+  if uid is null or uid = auth.uid() then return null; end if;
+
+  update public.notifications
+     set created_at = now(), read_at = null
+   where recipient_id = uid
+     and kind = 'access_changed'
+     and dismissed_at is null
+     and created_at > now() - interval '10 minutes';
+
+  if not found then
+    insert into public.notifications (recipient_id, kind, message)
+    values (uid, 'access_changed', 'Quản trị viên đã thay đổi quyền truy cập thiết bị của bạn.');
+  end if;
+  return null;
+end;
+$$;
+
+drop trigger if exists on_member_access_changed on public.members;
+create trigger on_member_access_changed
+  after update of access on public.members
+  for each row
+  when (old.access is distinct from new.access)
+  execute function public.notify_member_access_changed();
+
+-- If you ran an earlier draft of this file (it used a separate device_access table), remove its trigger.
+do $$ begin
+  if to_regclass('public.device_access') is not null then
+    drop trigger if exists on_device_access_changed on public.device_access;
+  end if;
+end $$;
+
+-- 4. Realtime
+do $$ begin
+  alter publication supabase_realtime add table public.notifications;
+exception when duplicate_object then null; end $$;
+
+-- 5. Contrast fix: white icon on amber-500 is only 2.2:1, amber-700 is 5.0:1
+update public.scenes set color = 'bg-amber-700' where id = 'easy-morning' and color = 'bg-amber-500';
