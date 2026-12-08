@@ -97,6 +97,16 @@ const INIT_MEMBERS: Member[] = [
   { id: "m2", name: "Minh Tran", username: "minh", access: ["lights"] },
 ];
 
+type FingerprintTestSample = { id: string; label: string; account: Account | null };
+
+const DEMO_FINGERPRINTS: FingerprintTestSample[] = [
+  { id: "mock-fp-alex", label: "Alex · Admin", account: { username: "alex", name: "Alex", role: "admin" } },
+  { id: "mock-fp-minh", label: "Minh · Member", account: { username: "minh", name: "Minh Tran", role: "member" } },
+  { id: "mock-fp-mai", label: "Mai · Member", account: { username: "mai", name: "Mai Nguyen", role: "member" } },
+  { id: "mock-fp-unknown-1", label: "Unknown fingerprint 1", account: null },
+  { id: "mock-fp-unknown-2", label: "Unknown fingerprint 2", account: null },
+];
+
 const INIT_SCENES: Scene[] = [
   { id: "easy-morning", name: "Easy morning", desc: "Lights · Climate · Blinds", icon: "sun", color: "bg-amber-700", active: false },
   { id: "movie-night", name: "Movie night", desc: "Dim lights · Purifier on", icon: "moon", color: "bg-violet-600", active: false },
@@ -212,6 +222,85 @@ function BiometricModal({ label, onSuccess, onClose }: { label: string; onSucces
         {phase === "scanning" && (
           <p className="mt-5 text-sm font-medium text-accent animate-pulse">Scanning...</p>
         )}
+      </div>
+    </div>
+  );
+}
+
+function FingerprintLoginModal({
+  onMatch, onClose,
+}: {
+  onMatch: (account: Account) => void;
+  onClose: () => void;
+}) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [phase, setPhase] = useState<"idle" | "scanning" | "matched" | "rejected">("idle");
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+  }, []);
+
+  const scan = () => {
+    if (!selectedId || phase === "scanning") return;
+    setPhase("scanning");
+    timerRef.current = window.setTimeout(() => {
+      const sample = DEMO_FINGERPRINTS.find((item) => item.id === selectedId);
+      const account = sample?.account;
+      if (!account) {
+        setPhase("rejected");
+        return;
+      }
+      setPhase("matched");
+      timerRef.current = window.setTimeout(() => onMatch(account), 500);
+    }, 900);
+  };
+
+  return (
+    <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 px-5">
+      <div role="dialog" aria-modal="true" aria-labelledby="fingerprint-login-title"
+        className="max-h-[90%] w-full max-w-sm overflow-y-auto rounded-3xl bg-card p-6 shadow-2xl">
+        <div className="mb-4 text-center">
+          <div className="mx-auto mb-3 grid size-14 place-items-center rounded-2xl bg-indigo-50 text-accent">
+            <Icon name="fingerprint" className="size-8" />
+          </div>
+          <h2 id="fingerprint-login-title" className="text-lg font-bold">Fingerprint demo</h2>
+          <p className="mt-1 text-xs leading-relaxed text-label-2">
+            Chọn một mẫu để mô phỏng. Dữ liệu này không phải vân tay thật và không đăng nhập Supabase.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          {DEMO_FINGERPRINTS.map((sample) => (
+            <button key={sample.id} type="button" aria-pressed={selectedId === sample.id}
+              onClick={() => { setSelectedId(sample.id); setPhase("idle"); }}
+              className={`min-h-16 rounded-2xl p-3 text-left ring-1 transition ${
+                selectedId === sample.id ? "bg-indigo-50 text-accent ring-indigo-300" : "bg-card text-label ring-line"
+              }`}>
+              <span className="block text-xs font-bold">{sample.label}</span>
+              <span className="mt-1 block text-[11px] text-label-2">
+                {sample.account ? "Đã đăng ký" : "Không được phép"}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        <p aria-live="polite" className={`mt-4 min-h-5 text-center text-sm font-semibold ${
+          phase === "rejected" ? "text-red-600" : phase === "matched" ? "text-emerald-600" : "text-label-2"
+        }`}>
+          {phase === "scanning" ? "Đang mô phỏng nhận diện…" :
+            phase === "matched" ? "Nhận diện thành công" :
+              phase === "rejected" ? "Vân tay không hợp lệ. Đã từ chối đăng nhập." : " "}
+        </p>
+
+        <button type="button" onClick={scan} disabled={!selectedId || phase === "scanning"}
+          className="mt-3 w-full rounded-2xl bg-indigo-600 py-3 text-sm font-semibold text-white disabled:opacity-50">
+          {phase === "scanning" ? "Đang quét…" : "Mô phỏng quét vân tay"}
+        </button>
+        <button type="button" onClick={onClose}
+          className="mt-2 w-full rounded-2xl py-3 text-sm font-semibold text-label-2">
+          Hủy
+        </button>
       </div>
     </div>
   );
@@ -1298,12 +1387,13 @@ function HomeTab({
 // ─── Scenes tab ───────────────────────────────────────────────────────────────
 
 function ScenesTab({
-  scenes, setScenes, schedules, setSchedules, rules, setRules, devices, addLog, userName,
+  scenes, setScenes, schedules, setSchedules, rules, setRules, devices, addLog, userName, demoMode,
 }: {
   scenes: Scene[]; setScenes: (s: Scene[]) => void;
   schedules: Schedule[]; setSchedules: (s: Schedule[]) => void;
   rules: AutoRule[]; setRules: (r: AutoRule[]) => void;
   devices: Device[]; addLog: (d: string, a: string, u: string) => void; userName: string;
+  demoMode: boolean;
 }) {
   const [showScheduleModal, setShowScheduleModal] = useState(false);
 
@@ -1313,9 +1403,11 @@ function ScenesTab({
     const scene = scenes.find((s) => s.id === id);
     if (scene) {
       const nextActive = !scene.active;
-      supabase.from("scenes").update({ active: nextActive }).eq("id", id).then(({ error }) => {
-        if (error) console.warn("scene update failed", error.message);
-      });
+      if (!demoMode) {
+        supabase.from("scenes").update({ active: nextActive }).eq("id", id).then(({ error }) => {
+          if (error) console.warn("scene update failed", error.message);
+        });
+      }
       addLog("Scene", `${scene.active ? "Deactivated" : "Activated"}: ${scene.name}`, userName);
     }
   };
@@ -1325,16 +1417,20 @@ function ScenesTab({
     if (!schedule) return;
     const enabled = !schedule.enabled;
     setSchedules(schedules.map((s) => s.id === id ? { ...s, enabled } : s));
-    supabase.from("schedules").update({ enabled }).eq("id", id).then(({ error }) => {
-      if (error) console.warn("schedule update failed", error.message);
-    });
+    if (!demoMode) {
+      supabase.from("schedules").update({ enabled }).eq("id", id).then(({ error }) => {
+        if (error) console.warn("schedule update failed", error.message);
+      });
+    }
   };
 
   const deleteSchedule = (id: string) => {
     setSchedules(schedules.filter((s) => s.id !== id));
-    supabase.from("schedules").delete().eq("id", id).then(({ error }) => {
-      if (error) console.warn("schedule delete failed", error.message);
-    });
+    if (!demoMode) {
+      supabase.from("schedules").delete().eq("id", id).then(({ error }) => {
+        if (error) console.warn("schedule delete failed", error.message);
+      });
+    }
   };
 
   const toggleRule = (id: string) => {
@@ -1342,9 +1438,11 @@ function ScenesTab({
     if (!rule) return;
     const enabled = !rule.enabled;
     setRules(rules.map((r) => r.id === id ? { ...r, enabled } : r));
-    supabase.from("automation_rules").update({ enabled }).eq("id", id).then(({ error }) => {
-      if (error) console.warn("automation rule update failed", error.message);
-    });
+    if (!demoMode) {
+      supabase.from("automation_rules").update({ enabled }).eq("id", id).then(({ error }) => {
+        if (error) console.warn("automation rule update failed", error.message);
+      });
+    }
   };
 
   return (
@@ -1355,17 +1453,19 @@ function ScenesTab({
             <ScheduleModal devices={devices}
               onSave={(s) => {
                 setSchedules([...schedules, s]);
-                supabase.from("schedules").insert({
-                  id: s.id,
-                  device_id: s.deviceId,
-                  device_name: s.deviceName,
-                  action: s.action,
-                  time: s.time,
-                  days: s.days,
-                  enabled: s.enabled,
-                }).then(({ error }) => {
-                  if (error) console.warn("schedule insert failed", error.message);
-                });
+                if (!demoMode) {
+                  supabase.from("schedules").insert({
+                    id: s.id,
+                    device_id: s.deviceId,
+                    device_name: s.deviceName,
+                    action: s.action,
+                    time: s.time,
+                    days: s.days,
+                    enabled: s.enabled,
+                  }).then(({ error }) => {
+                    if (error) console.warn("schedule insert failed", error.message);
+                  });
+                }
                 addLog(s.deviceName, `Schedule added: ${s.time} · ${s.action}`, userName);
               }}
               onClose={() => setShowScheduleModal(false)} />
@@ -1857,10 +1957,11 @@ function ActivityLogPage({ log, onClose }: { log: LogEntry[]; onClose: () => voi
 // ─── Settings tab ─────────────────────────────────────────────────────────────
 
 function SettingsTab({
-  currentUser, devices, members, setMembers, onLogout,
+  currentUser, devices, members, setMembers, onLogout, demoMode,
 }: {
   currentUser: Account; devices: Device[]; members: Member[];
   setMembers: (m: Member[]) => void; onLogout: () => void;
+  demoMode: boolean;
 }) {
   const [showAddMember, setShowAddMember] = useState(false);
   const [newName, setNewName] = useState("");
@@ -1876,7 +1977,7 @@ function SettingsTab({
     });
     const member = updated.find((m) => m.id === memberId);
     setMembers(updated);
-    if (member) {
+    if (member && !demoMode) {
       supabase.from("members").update({ access: member.access }).eq("id", memberId).then(({ error }) => {
         if (error) console.warn("member access update failed", error.message);
       });
@@ -1885,23 +1986,27 @@ function SettingsTab({
 
   const removeMember = (id: string) => {
     setMembers(members.filter((m) => m.id !== id));
-    supabase.from("members").delete().eq("id", id).then(({ error }) => {
-      if (error) console.warn("member delete failed", error.message);
-    });
+    if (!demoMode) {
+      supabase.from("members").delete().eq("id", id).then(({ error }) => {
+        if (error) console.warn("member delete failed", error.message);
+      });
+    }
   };
 
   const addMember = () => {
     if (!newName || !newUsername) return;
     const member = { id: `m${Date.now()}`, name: newName, username: newUsername, access: newAccess };
     setMembers([...members, member]);
-    supabase.from("members").insert({
-      id: member.id,
-      name: member.name,
-      username: member.username,
-      access: member.access,
-    }).then(({ error }) => {
-      if (error) console.warn("member insert failed", error.message);
-    });
+    if (!demoMode) {
+      supabase.from("members").insert({
+        id: member.id,
+        name: member.name,
+        username: member.username,
+        access: member.access,
+      }).then(({ error }) => {
+        if (error) console.warn("member insert failed", error.message);
+      });
+    }
     setNewName(""); setNewUsername(""); setNewAccess([]);
     setShowAddMember(false);
   };
@@ -2047,7 +2152,7 @@ function SettingsTab({
               </span>
               <div>
                 <p className="text-sm font-bold">Biometric login</p>
-                <p className="text-xs text-label-2">Fingerprint / Face ID</p>
+                <p className="text-xs text-label-2">Fingerprint </p>
               </div>
             </div>
             <Switch checked={bioEnabled} onChange={() => setBioEnabled(!bioEnabled)} label="Biometric login" />
@@ -2072,6 +2177,8 @@ export default function App() {
   const [sessionUser, setSessionUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [currentUser, setCurrentUser] = useState<Account | null>(null);
+  const [isDemoSession, setIsDemoSession] = useState(false);
+  const [fingerprintLoginOpen, setFingerprintLoginOpen] = useState(false);
   const [activeNav, setActiveNav] = useState<"Home" | "Scenes" | "Devices" | "Settings">("Home");
 
   const [devices, setDevices] = useState<Device[]>(INIT_DEVICES);
@@ -2100,7 +2207,7 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null);
 
   // ── MQTT (YoloHome2 board) ────────────────────────────────────────────────
-  const mqttEnabled = view === "main" && !!currentUser;
+  const mqttEnabled = view === "main" && !!currentUser && !isDemoSession;
   const mqtt = useMqtt(mqttEnabled);
   const { status: mqttStatus, sensorData } = mqtt;
   // Servo opens for 2 s then closes by itself, so show "locked" again shortly after
@@ -2231,6 +2338,7 @@ export default function App() {
   useEffect(() => {
     if (!authReady) return;
     if (!sessionUser) {
+      setIsDemoSession(false);
       setCurrentUser(null);
       setMembersLoaded(false);
       setNotifications([]); setNotifOpen(false);
@@ -2308,6 +2416,7 @@ export default function App() {
     const created_at = new Date().toISOString();
     const id = crypto.randomUUID();
     setLog((prev) => [rowToLog({ id, created_at, device, action, user_name: user }), ...prev]);
+    if (isDemoSession) return;
     supabase.from("activity_log").insert({ id, created_at, device, action, user_name: user }).then(({ error }) => {
       if (error) console.warn("activity_log insert failed", error.message);
     });
@@ -2360,6 +2469,7 @@ export default function App() {
       return;
     }
     setDevices((prev) => prev.map((d) => d.id === id ? { ...d, ...patch } : d));
+    if (isDemoSession) return;
     const { id: _ignored, ...fields } = patch;
     supabase.from("devices").update(deviceToRow(fields)).eq("id", id).then(({ error }) => {
       if (error) { console.warn("device update failed", error.message); loadData(); }
@@ -2368,6 +2478,7 @@ export default function App() {
 
   const addDevice = (d: Device) => {
     setDevices((prev) => [...prev, d]);
+    if (isDemoSession) return;
     supabase.from("devices").insert(deviceToRow(d)).then(({ error }) => {
       if (error) { console.warn("device insert failed", error.message); loadData(); }
     });
@@ -2385,16 +2496,18 @@ export default function App() {
       read: false,
     };
     setAlerts((prev) => [alert, ...prev]);
-    supabase.from("alerts").insert({
-      id: alert.id,
-      level: alert.level,
-      title: alert.title,
-      detail: alert.detail,
-      time: alert.time,
-      read: alert.read,
-    }).then(({ error }) => {
-      if (error) console.warn("alert insert failed", error.message);
-    });
+    if (!isDemoSession) {
+      supabase.from("alerts").insert({
+        id: alert.id,
+        level: alert.level,
+        title: alert.title,
+        detail: alert.detail,
+        time: alert.time,
+        read: alert.read,
+      }).then(({ error }) => {
+        if (error) console.warn("alert insert failed", error.message);
+      });
+    }
     addLog(sensor.name, "Motion detected (simulated)", "Sensor");
     updateDevice(sensor.id, { active: true, online: true, detail: "Motion detected · Just now" });
 
@@ -2436,6 +2549,7 @@ export default function App() {
     const d = devices.find((dev) => dev.id === id);
     if (d) addLog(d.name, "Device removed", currentUser?.name ?? "System");
     setDevices((prev) => prev.filter((d) => d.id !== id));
+    if (isDemoSession) return;
     supabase.from("devices").delete().eq("id", id).then(({ error }) => {
       if (error) { console.warn("device delete failed", error.message); loadData(); }
     });
@@ -2443,6 +2557,7 @@ export default function App() {
 
   const dismissAlert = (id: string) => {
     setAlerts((prev) => prev.map((a) => a.id === id ? { ...a, read: true } : a));
+    if (isDemoSession) return;
     supabase.from("alerts").update({ read: true }).eq("id", id).then(({ error }) => {
       if (error) console.warn("alert dismiss failed", error.message);
     });
@@ -2451,6 +2566,7 @@ export default function App() {
   const markNotificationsRead = (ids: string[]) => {
     if (ids.length === 0) return;
     setNotifications((prev) => prev.map((n) => (ids.includes(n.id) ? { ...n, read: true } : n)));
+    if (isDemoSession) return;
     supabase.from("notifications").update({ read_at: new Date().toISOString() }).in("id", ids)
       .then(({ error }) => { if (error) console.warn("Could not mark notifications read", error.message); });
   };
@@ -2463,6 +2579,7 @@ export default function App() {
   // "Delete" hides the notification for this person; the row is kept in the database (dismissed_at).
   const dismissNotification = (id: string) => {
     setNotifications((prev) => prev.filter((n) => n.id !== id));
+    if (isDemoSession) return;
     supabase.from("notifications").update({ dismissed_at: new Date().toISOString() }).eq("id", id)
       .then(({ error }) => {
         if (error) { console.warn("Could not dismiss notification", error.message); loadData(); }
@@ -2475,8 +2592,34 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    if (isDemoSession) {
+      setIsDemoSession(false);
+      setCurrentUser(null);
+      setMembersLoaded(false);
+      setView("login");
+      setActiveNav("Home");
+      return;
+    }
     supabase.auth.signOut();
     setActiveNav("Home");
+  };
+
+  const startDemoSession = (account: Account) => {
+    setDevices(INIT_DEVICES);
+    setSchedules(INIT_SCHEDULES);
+    setScenes(INIT_SCENES);
+    setRules(INIT_RULES);
+    setLog(INIT_LOG);
+    setAlerts(INIT_ALERTS);
+    setMembers(INIT_MEMBERS);
+    setMembersLoaded(true);
+    setNotifications([]);
+    setNotifOpen(false);
+    setActiveNav("Home");
+    setIsDemoSession(true);
+    setCurrentUser(account);
+    setView("main");
+    setFingerprintLoginOpen(false);
   };
 
   const openBiometric = (label: string, cb: () => void) => setBioAction({ label, cb });
@@ -2507,6 +2650,10 @@ export default function App() {
     <main className="h-dvh bg-backdrop text-label sm:flex sm:items-center sm:justify-center sm:p-6">
       <div className="relative mx-auto h-full w-full max-w-md overflow-hidden bg-canvas shadow-2xl sm:rounded-4xl sm:border-8 sm:border-slate-900">
 
+        {fingerprintLoginOpen && (
+          <FingerprintLoginModal onMatch={startDemoSession} onClose={() => setFingerprintLoginOpen(false)} />
+        )}
+
         {bioAction && (
           <BiometricModal label={bioAction.label}
             onSuccess={() => { bioAction.cb(); setBioAction(null); }}
@@ -2519,7 +2666,7 @@ export default function App() {
 
         {authReady && view === "login" && (
           <LoginScreen onLogin={signIn} onRegister={() => setView("register")}
-            onBiometric={() => openBiometric("Sign in with fingerprint", () => { signIn("alex", "1234"); })} />
+            onBiometric={() => setFingerprintLoginOpen(true)} />
         )}
 
         {authReady && view === "register" && (
@@ -2529,6 +2676,11 @@ export default function App() {
         {view === "main" && currentUser && (
           <>
             <div className="h-full overflow-y-auto pt-[env(safe-area-inset-top)] pb-[calc(7rem+env(safe-area-inset-bottom))]">
+              {isDemoSession && (
+                <div role="status" className="mx-4 mt-4 rounded-xl bg-amber-50 px-3 py-2 text-center text-xs font-semibold text-amber-800 ring-1 ring-amber-200">
+                  Chế độ demo vân tay · không xác thực Supabase, không điều khiển thiết bị
+                </div>
+              )}
               {activeNav === "Home" && (
                 <HomeTab currentUser={currentUser} devices={availableDevices} activeRoom={activeRoom}
                   setActiveRoom={setActiveRoom} sceneActive={sceneActive} setSceneActive={setSceneActive}
@@ -2540,7 +2692,8 @@ export default function App() {
               {activeNav === "Scenes" && currentUser.role === "admin" && (
                 <ScenesTab scenes={scenes} setScenes={setScenes} schedules={schedules}
                   setSchedules={setSchedules} rules={rules} setRules={setRules}
-                  devices={availableDevices} addLog={addLog} userName={currentUser.name} />
+                  devices={availableDevices} addLog={addLog} userName={currentUser.name}
+                  demoMode={isDemoSession} />
               )}
               {activeNav === "Devices" && (
                 <DevicesTab devices={availableDevices} alerts={alerts} log={log}
@@ -2551,7 +2704,8 @@ export default function App() {
               )}
               {activeNav === "Settings" && (
                 <SettingsTab currentUser={currentUser} devices={liveDevices}
-                  members={members} setMembers={setMembers} onLogout={handleLogout} />
+                  members={members} setMembers={setMembers} onLogout={handleLogout}
+                  demoMode={isDemoSession} />
               )}
             </div>
 
