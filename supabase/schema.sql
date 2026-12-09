@@ -99,12 +99,12 @@ exception when duplicate_object then null;
 end $$;
 
 insert into public.devices (id, name, detail, icon, color, active, online, brightness, temperature, mode, room) values
-  ('lights', 'Main lights', '4 bulbs · 68%', 'bulb', 'bg-amber-100 text-amber-700', true, true, 68, null, null, 'Living room'),
-  ('climate', 'Climate', '22° · Heating', 'thermometer', 'bg-rose-100 text-rose-600', true, true, null, 22, 'heat', 'Living room'),
-  ('purifier', 'Air purifier', 'Air quality · Good', 'air', 'bg-sky-100 text-sky-700', false, false, null, null, 'auto', 'Bedroom'),
-  ('light-kitchen', 'Kitchen light', '2 bulbs · 80%', 'bulb', 'bg-amber-100 text-amber-700', false, true, 80, null, null, 'Kitchen'),
-  ('light-bedroom', 'Bedroom light', '2 bulbs · 40%', 'bulb', 'bg-amber-100 text-amber-700', false, true, 40, null, null, 'Bedroom'),
-  ('door', 'Front door', 'Locked · 2 min ago', 'lock', 'bg-emerald-100 text-emerald-700', true, true, null, null, null, 'Living room')
+  ('lights', 'Đèn chính', '4 bóng đèn · 68%', 'bulb', 'bg-amber-100 text-amber-700', true, true, 68, null, null, 'Living room'),
+  ('climate', 'Điều hòa', '22° · Sưởi ấm', 'thermometer', 'bg-rose-100 text-rose-600', true, true, null, 22, 'heat', 'Living room'),
+  ('purifier', 'Máy lọc không khí', 'Chất lượng không khí · Tốt', 'air', 'bg-sky-100 text-sky-700', false, false, null, null, 'auto', 'Bedroom'),
+  ('light-kitchen', 'Đèn bếp', '2 bóng đèn · 80%', 'bulb', 'bg-amber-100 text-amber-700', false, true, 80, null, null, 'Kitchen'),
+  ('light-bedroom', 'Đèn phòng ngủ', '2 bóng đèn · 40%', 'bulb', 'bg-amber-100 text-amber-700', false, true, 40, null, null, 'Bedroom'),
+  ('door', 'Cửa trước', 'Đã khóa · 2 phút trước', 'lock', 'bg-emerald-100 text-emerald-700', true, true, null, null, null, 'Living room')
 on conflict (id) do nothing;
 
 
@@ -153,9 +153,21 @@ create policy "sensor_readings insert" on public.sensor_readings for insert to a
 
 -- 4. Align the seeded devices with App.tsx and add the sensor device.
 --    (App.tsx loads devices from this table, so names/rows here are what the UI shows.)
-update public.devices set name = 'LED Strip (V10/V11)', mqtt_topic_pub = 'V10,V11', room = 'Living room' where id = 'lights';
-update public.devices set name = 'Fan (V12)', icon = 'air', mqtt_topic_pub = 'V12', mode = 'auto', room = 'Living room' where id = 'purifier';
-update public.devices set name = 'Front door (V14)', mqtt_topic_pub = 'V14' where id = 'door';
+update public.devices
+set name = case when name in ('Main lights', 'LED Strip (V10/V11)', 'Đèn chính') then 'Dải đèn LED (V10/V11)' else name end,
+    detail = case when detail = '4 bulbs · 68%' then '4 bóng đèn · 68%' else detail end,
+    mqtt_topic_pub = 'V10,V11', room = 'Living room'
+where id = 'lights';
+update public.devices
+set name = case when name in ('Air purifier', 'Fan (V12)') then 'Quạt (V12)' else name end,
+    detail = case when detail = 'Air quality · Good' then 'Chất lượng không khí · Tốt' else detail end,
+    icon = 'air', mqtt_topic_pub = 'V12', mode = 'auto', room = 'Living room'
+where id = 'purifier';
+update public.devices
+set name = case when name in ('Front door', 'Front door (V14)') then 'Cửa trước (V14)' else name end,
+    detail = case when detail = 'Locked · 2 min ago' then 'Đã khóa · 2 phút trước' else detail end,
+    mqtt_topic_pub = 'V14'
+where id = 'door';
 
 insert into public.devices (id, name, detail, icon, color, active, online, type, room, mqtt_topic_sub) values
   ('yolo-sensor', 'YoloHome Sensor', 'Chờ kết nối MQTT…', 'wifi', 'bg-violet-100 text-violet-700', false, false, 'Sensor', 'Living room', 'V1,V2,V3')
@@ -294,21 +306,21 @@ exception when duplicate_object then null;
 end $$;
 
 insert into public.schedules (id, device_id, device_name, action, time, days, enabled) values
-  ('s1', 'lights', 'Main lights', 'off', '23:00', array['Mon','Tue','Wed','Thu','Fri','Sat','Sun'], true),
-  ('s2', 'climate', 'Climate', 'on', '06:30', array['Mon','Tue','Wed','Thu','Fri'], true)
+  ('s1', 'lights', 'Đèn chính', 'off', '23:00', array['Mon','Tue','Wed','Thu','Fri','Sat','Sun'], true),
+  ('s2', 'climate', 'Điều hòa', 'on', '06:30', array['Mon','Tue','Wed','Thu','Fri'], true)
 on conflict (id) do nothing;
 
 insert into public.scenes (id, name, description, icon, color, active) values
-  ('easy-morning', 'Easy morning', 'Lights · Climate · Blinds', 'sun', 'bg-amber-500', false),
-  ('movie-night', 'Movie night', 'Dim lights · Purifier on', 'moon', 'bg-violet-600', false),
-  ('sleep-mode', 'Sleep mode', 'All off · Climate 20°C', 'spark', 'bg-indigo-600', false),
-  ('away-mode', 'Away mode', 'All off · Lock door', 'shield', 'bg-slate-700', false)
+  ('easy-morning', 'Buổi sáng nhẹ nhàng', 'Đèn · Điều hòa · Rèm cửa', 'sun', 'bg-amber-500', false),
+  ('movie-night', 'Xem phim', 'Giảm độ sáng · Bật máy lọc không khí', 'moon', 'bg-violet-600', false),
+  ('sleep-mode', 'Chế độ ngủ', 'Tắt thiết bị · Điều hòa 20°C', 'spark', 'bg-indigo-600', false),
+  ('away-mode', 'Rời khỏi nhà', 'Tắt thiết bị · Khóa cửa', 'shield', 'bg-slate-700', false)
 on conflict (id) do nothing;
 
 insert into public.automation_rules (id, condition, action, enabled) values
-  ('r1', 'Temperature > 28°C', 'Turn on Climate (cool mode)', true),
-  ('r2', 'Light level < 50 lux', 'Turn on Main lights at 60%', true),
-  ('r3', 'Motion detected after 22:00', 'Alert + Lock front door', false)
+  ('r1', 'Nhiệt độ > 28°C', 'Bật điều hòa (chế độ làm mát)', true),
+  ('r2', 'Ánh sáng < 50 lux', 'Bật đèn chính ở mức 60%', true),
+  ('r3', 'Phát hiện chuyển động sau 22:00', 'Gửi cảnh báo + khóa cửa trước', false)
 on conflict (id) do nothing;
 
 insert into public.members (id, name, username, access) values
@@ -317,8 +329,8 @@ insert into public.members (id, name, username, access) values
 on conflict (id) do nothing;
 
 insert into public.alerts (id, level, title, detail, time, read) values
-  ('a1', 'warning', 'Motion detected', 'PIR sensor at front entrance', '09:05', false),
-  ('a2', 'critical', 'Air purifier offline', 'Lost connection since 08:30', '08:30', false)
+  ('a1', 'warning', 'Phát hiện chuyển động', 'Cảm biến hồng ngoại tại lối vào', '09:05', false),
+  ('a2', 'critical', 'Máy lọc không khí ngoại tuyến', 'Mất kết nối từ 08:30', '08:30', false)
 on conflict (id) do nothing;
 
 ##################################################################################################

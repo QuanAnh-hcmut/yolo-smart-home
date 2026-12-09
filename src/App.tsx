@@ -6,6 +6,7 @@ import {
 } from "./lib/supabase";
 import { verifyFingerprint, type BioFailure, type BioOwner } from "./lib/biometric";
 import { SAMPLES } from "./mocks/fingerprints";
+import { CATEGORIES, searchProducts, type CatalogKind } from "./data/deviceCatalog";
 import { useMqtt, type SensorData, type MqttStatus } from "./hooks/useMqtt";
 import { useSensorData } from "./hooks/useSensorData";
 
@@ -21,9 +22,9 @@ const rowToNotification = (r: NotificationRow): AppNotification => ({
 });
 
 type IconName =
-  | "air" | "arrow" | "bell" | "bulb" | "calendar" | "camera" | "check" | "chevron"
+  | "air" | "arrow" | "bell" | "bulb" | "calendar" | "check" | "chevron"
   | "clock" | "close" | "eye" | "eyeOff" | "fingerprint" | "home" | "leaf"
-  | "lock" | "minus" | "qr" | "moon" | "plus" | "profile" | "settings" | "shield"
+  | "lock" | "minus" | "moon" | "plus" | "profile" | "settings" | "shield"
   | "sliders" | "spark" | "sun" | "thermometer" | "trash" | "userPlus"
   | "users" | "warning" | "wifi";
 
@@ -56,42 +57,42 @@ type Scene = { id: string; name: string; desc: string; icon: IconName; color: st
 // ─── Initial data ─────────────────────────────────────────────────────────────
 
 const INIT_DEVICES: Device[] = [
-  { id: "lights", name: "LED Strip (V10/V11)", detail: "YoloHome · Offline", icon: "bulb", color: "bg-amber-100 text-amber-700", active: false, online: false, brightness: 68, room: "Living room" },
-  { id: "climate", name: "Climate", detail: "22° · Heating", icon: "thermometer", color: "bg-rose-100 text-rose-600", active: true, online: true, temperature: 22, mode: "heat", room: "Living room" },
-  { id: "purifier", name: "Fan (V12)", detail: "YoloHome · Offline", icon: "air", color: "bg-sky-100 text-sky-700", active: false, online: false, mode: "auto", room: "Living room" },
-  { id: "light-kitchen", name: "Kitchen light", detail: "2 bulbs · 80%", icon: "bulb", color: "bg-amber-100 text-amber-700", active: false, online: true, brightness: 80, room: "Kitchen" },
-  { id: "light-bedroom", name: "Bedroom light", detail: "2 bulbs · 40%", icon: "bulb", color: "bg-amber-100 text-amber-700", active: false, online: true, brightness: 40, room: "Bedroom" },
-  { id: "door", name: "Front door (V14)", detail: "Locked · Servo", icon: "lock", color: "bg-emerald-100 text-emerald-700", active: true, online: false, room: "Living room" },
-  { id: "yolo-sensor", name: "YoloHome Sensor", detail: "Chờ kết nối MQTT…", icon: "wifi", color: "bg-violet-100 text-violet-700", active: false, online: false, type: "Sensor", sensorTemperature: undefined, lightLevel: undefined, room: "Living room" },
+  { id: "lights", name: "Dải đèn LED (V10/V11)", detail: "YoloHome · Ngoại tuyến", icon: "bulb", color: "bg-amber-100 text-amber-700", active: false, online: false, brightness: 68, room: "Living room" },
+  { id: "climate", name: "Điều hòa", detail: "22° · Sưởi ấm", icon: "thermometer", color: "bg-rose-100 text-rose-600", active: true, online: true, temperature: 22, mode: "heat", room: "Living room" },
+  { id: "purifier", name: "Quạt (V12)", detail: "YoloHome · Ngoại tuyến", icon: "air", color: "bg-sky-100 text-sky-700", active: false, online: false, mode: "auto", room: "Living room" },
+  { id: "light-kitchen", name: "Đèn bếp", detail: "2 bóng · 80%", icon: "bulb", color: "bg-amber-100 text-amber-700", active: false, online: true, brightness: 80, room: "Kitchen" },
+  { id: "light-bedroom", name: "Đèn phòng ngủ", detail: "2 bóng · 40%", icon: "bulb", color: "bg-amber-100 text-amber-700", active: false, online: true, brightness: 40, room: "Bedroom" },
+  { id: "door", name: "Cửa trước (V14)", detail: "Đã khóa · Động cơ servo", icon: "lock", color: "bg-emerald-100 text-emerald-700", active: true, online: false, room: "Living room" },
+  { id: "yolo-sensor", name: "Cảm biến YoloHome", detail: "Chờ kết nối MQTT…", icon: "wifi", color: "bg-violet-100 text-violet-700", active: false, online: false, type: "Sensor", sensorTemperature: undefined, lightLevel: undefined, room: "Living room" },
 ];
 
 
 const INIT_SCHEDULES: Schedule[] = [
-  { id: "s1", deviceId: "lights", deviceName: "Main lights", action: "off", time: "23:00", days: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], enabled: true },
-  { id: "s2", deviceId: "climate", deviceName: "Climate", action: "on", time: "06:30", days: ["Mon", "Tue", "Wed", "Thu", "Fri"], enabled: true },
+  { id: "s1", deviceId: "lights", deviceName: "Đèn chính", action: "off", time: "23:00", days: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], enabled: true },
+  { id: "s2", deviceId: "climate", deviceName: "Điều hòa", action: "on", time: "06:30", days: ["Mon", "Tue", "Wed", "Thu", "Fri"], enabled: true },
 ];
 
 const INIT_LOG: LogEntry[] = [
-  { id: "l1", time: "09:12", device: "Main lights", action: "Turned on", user: "Alex" },
-  { id: "l2", time: "09:10", device: "Climate", action: "Set to 22°C · Heating", user: "Alex" },
-  { id: "l3", time: "08:55", device: "Front door", action: "Unlocked (biometric)", user: "Alex" },
-  { id: "l4", time: "08:45", device: "Front door", action: "Locked", user: "System" },
-  { id: "l5", time: "07:30", device: "Main lights", action: "Brightness → 68%", user: "Alex" },
-  { id: "l6", time: "07:00", device: "Climate", action: "Turned on", user: "System" },
-  { id: "l7", time: "06:30", device: "Kitchen light", action: "Turned off", user: "Mai Nguyen" },
-  { id: "l8", time: "Yesterday 23:00", device: "Main lights", action: "Turned off (schedule)", user: "System" },
-  { id: "l9", time: "Yesterday 22:40", device: "Front door", action: "Locked", user: "Alex" },
+  { id: "l1", time: "09:12", device: "Đèn chính", action: "Đã bật", user: "Alex" },
+  { id: "l2", time: "09:10", device: "Điều hòa", action: "Đặt 22°C · Sưởi ấm", user: "Alex" },
+  { id: "l3", time: "08:55", device: "Cửa trước", action: "Đã mở khóa (sinh trắc học)", user: "Alex" },
+  { id: "l4", time: "08:45", device: "Cửa trước", action: "Đã khóa", user: "Hệ thống" },
+  { id: "l5", time: "07:30", device: "Đèn chính", action: "Độ sáng → 68%", user: "Alex" },
+  { id: "l6", time: "07:00", device: "Điều hòa", action: "Đã bật", user: "Hệ thống" },
+  { id: "l7", time: "06:30", device: "Đèn bếp", action: "Đã tắt", user: "Mai Nguyen" },
+  { id: "l8", time: "Hôm qua 23:00", device: "Đèn chính", action: "Đã tắt (theo lịch)", user: "Hệ thống" },
+  { id: "l9", time: "Hôm qua 22:40", device: "Cửa trước", action: "Đã khóa", user: "Alex" },
 ];
 
 const INIT_ALERTS: Alert[] = [
-  { id: "a1", level: "warning", title: "Motion detected", detail: "PIR sensor at front entrance", time: "09:05", read: false },
-  { id: "a2", level: "critical", title: "Air purifier offline", detail: "Lost connection since 08:30", time: "08:30", read: false },
+  { id: "a1", level: "warning", title: "Phát hiện chuyển động", detail: "Cảm biến hồng ngoại tại lối vào", time: "09:05", read: false },
+  { id: "a2", level: "critical", title: "Quạt mất kết nối", detail: "Mất kết nối từ 08:30", time: "08:30", read: false },
 ];
 
 const INIT_RULES: AutoRule[] = [
-  { id: "r1", condition: "Temperature > 28°C", action: "Turn on Climate (cool mode)", enabled: true },
-  { id: "r2", condition: "Light level < 50 lux", action: "Turn on Main lights at 60%", enabled: true },
-  { id: "r3", condition: "Motion detected after 22:00", action: "Alert + Lock front door", enabled: false },
+  { id: "r1", condition: "Nhiệt độ > 28°C", action: "Bật điều hòa (chế độ làm mát)", enabled: true },
+  { id: "r2", condition: "Ánh sáng < 50 lux", action: "Bật đèn chính ở mức 60%", enabled: true },
+  { id: "r3", condition: "Phát hiện chuyển động sau 22:00", action: "Gửi cảnh báo + khóa cửa trước", enabled: false },
 ];
 
 const INIT_MEMBERS: Member[] = [
@@ -100,15 +101,67 @@ const INIT_MEMBERS: Member[] = [
 ];
 
 const INIT_SCENES: Scene[] = [
-  { id: "easy-morning", name: "Easy morning", desc: "Lights · Climate · Blinds", icon: "sun", color: "bg-amber-700", active: false },
-  { id: "movie-night", name: "Movie night", desc: "Dim lights · Purifier on", icon: "moon", color: "bg-violet-600", active: false },
-  { id: "sleep-mode", name: "Sleep mode", desc: "All off · Climate 20°C", icon: "spark", color: "bg-indigo-600", active: false },
-  { id: "away-mode", name: "Away mode", desc: "All off · Lock door", icon: "shield", color: "bg-slate-700", active: false },
+  { id: "easy-morning", name: "Buổi sáng nhẹ nhàng", desc: "Đèn · Điều hòa · Rèm cửa", icon: "sun", color: "bg-amber-700", active: false },
+  { id: "movie-night", name: "Xem phim", desc: "Giảm độ sáng · Bật máy lọc không khí", icon: "moon", color: "bg-violet-600", active: false },
+  { id: "sleep-mode", name: "Chế độ ngủ", desc: "Tắt thiết bị · Điều hòa 20°C", icon: "spark", color: "bg-indigo-600", active: false },
+  { id: "away-mode", name: "Rời khỏi nhà", desc: "Tắt thiết bị · Khóa cửa", icon: "shield", color: "bg-slate-700", active: false },
 ];
 
 const ROOMS = ["Living room", "Kitchen", "Bedroom"];
 const DAYS_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const DEVICE_TYPES = ["Light", "Climate", "Air purifier", "Lock", "Sensor"];
+const ROOM_LABELS: Record<string, string> = { "Living room": "Phòng khách", Kitchen: "Nhà bếp", Bedroom: "Phòng ngủ" };
+const DAY_LABELS: Record<string, string> = { Mon: "T2", Tue: "T3", Wed: "T4", Thu: "T5", Fri: "T6", Sat: "T7", Sun: "CN" };
+const MODE_LABELS: Record<string, string> = {
+  heat: "Sưởi ấm", cool: "Làm mát", fan: "Quạt", auto: "Tự động",
+  low: "Thấp", medium: "Trung bình", high: "Cao",
+};
+const roomLabel = (room: string) => ROOM_LABELS[room] ?? room;
+const DEFAULT_DEVICE_NAMES: Record<string, Record<string, string>> = {
+  lights: { "Main lights": "Đèn chính", "LED Strip (V10/V11)": "Dải đèn LED (V10/V11)" },
+  climate: { Climate: "Điều hòa" },
+  purifier: { "Air purifier": "Máy lọc không khí", "Fan (V12)": "Quạt (V12)" },
+  "light-kitchen": { "Kitchen light": "Đèn bếp" },
+  "light-bedroom": { "Bedroom light": "Đèn phòng ngủ" },
+  door: { "Front door": "Cửa trước", "Front door (V14)": "Cửa trước (V14)" },
+  "yolo-sensor": { "YoloHome Sensor": "Cảm biến YoloHome" },
+};
+const DEFAULT_DEVICE_DETAILS: Record<string, string> = {
+  "YoloHome · Offline": "YoloHome · Ngoại tuyến",
+  "22° · Heating": "22° · Sưởi ấm",
+  "Air quality · Good": "Chất lượng không khí · Tốt",
+  "4 bulbs · 68%": "4 bóng đèn · 68%",
+  "2 bulbs · 80%": "2 bóng đèn · 80%",
+  "2 bulbs · 40%": "2 bóng đèn · 40%",
+  "Locked · 2 min ago": "Đã khóa · 2 phút trước",
+};
+const DEFAULT_SCENE_NAMES: Record<string, string> = {
+  "Easy morning": "Buổi sáng nhẹ nhàng",
+  "Movie night": "Xem phim",
+  "Sleep mode": "Chế độ ngủ",
+  "Away mode": "Rời khỏi nhà",
+};
+const DEFAULT_SCENE_DESCRIPTIONS: Record<string, string> = {
+  "Lights · Climate · Blinds": "Đèn · Điều hòa · Rèm cửa",
+  "Dim lights · Purifier on": "Giảm độ sáng · Bật máy lọc không khí",
+  "All off · Climate 20°C": "Tắt thiết bị · Điều hòa 20°C",
+  "All off · Lock door": "Tắt thiết bị · Khóa cửa",
+};
+const DEFAULT_RULES: Record<string, { condition: string; action: string }> = {
+  r1: { condition: "Nhiệt độ > 28°C", action: "Bật điều hòa (chế độ làm mát)" },
+  r2: { condition: "Ánh sáng < 50 lux", action: "Bật đèn chính ở mức 60%" },
+  r3: { condition: "Phát hiện chuyển động sau 22:00", action: "Gửi cảnh báo + khóa cửa trước" },
+};
+const DEFAULT_ALERT_TEXT: Record<string, string> = {
+  "Motion detected": "Phát hiện chuyển động",
+  "PIR sensor at front entrance": "Cảm biến hồng ngoại tại lối vào",
+  "Air purifier offline": "Máy lọc không khí ngoại tuyến",
+  "Lost connection since 08:30": "Mất kết nối từ 08:30",
+};
+const localizeDefaultDevice = (device: Device): Device => ({
+  ...device,
+  name: DEFAULT_DEVICE_NAMES[device.id]?.[device.name] ?? device.name,
+  detail: DEFAULT_DEVICE_DETAILS[device.detail] ?? device.detail,
+});
 const CLIMATE_MODES = ["heat", "cool", "fan", "auto"];
 const PURIFIER_MODES = ["auto", "low", "medium", "high"];
 // Fan mode → V12 speed (0-100)
@@ -125,7 +178,6 @@ function Icon({ name, className = "size-5" }: { name: IconName; className?: stri
     bell: (<><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></>),
     bulb: (<><path d="M9 18h6" /><path d="M10 22h4" /><path d="M8.2 14.4A6 6 0 1 1 15.8 14.4C14.7 15.2 14 16 14 18h-4c0-2-.7-2.8-1.8-3.6Z" /></>),
     calendar: (<><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></>),
-    camera: (<><path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" /><circle cx="12" cy="13" r="3.5" /></>),
     check: <path d="M20 6 9 17l-5-5" />,
     chevron: <path d="m8 10 4 4 4-4" />,
     clock: (<><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></>),
@@ -141,7 +193,6 @@ function Icon({ name, className = "size-5" }: { name: IconName; className?: stri
     plus: (<><path d="M12 5v14" /><path d="M5 12h14" /></>),
     profile: (<><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></>),
     settings: (<><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.8 1.8 0 0 0 .36 2l.06.06-2.12 2.12-.06-.06a1.8 1.8 0 0 0-2-.36 1.8 1.8 0 0 0-1.08 1.65V20.5h-3v-.09a1.8 1.8 0 0 0-1.08-1.65 1.8 1.8 0 0 0-2 .36l-.06.06-2.12-2.12.06-.06a1.8 1.8 0 0 0 .36-2 1.8 1.8 0 0 0-1.65-1.08H5v-3h.09a1.8 1.8 0 0 0 1.65-1.08 1.8 1.8 0 0 0-.36-2l-.06-.06 2.12-2.12.06.06a1.8 1.8 0 0 0 2 .36 1.8 1.8 0 0 0 1.08-1.65V4.5h3v.09a1.8 1.8 0 0 0 1.08 1.65 1.8 1.8 0 0 0 2-.36l.06-.06 2.12 2.12-.06.06a1.8 1.8 0 0 0-.36 2 1.8 1.8 0 0 0 1.65 1.08H21v3h-.09A1.8 1.8 0 0 0 19.4 15Z" /></>),
-    qr: (<><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><path d="M14 14h3v3M21 14v.01M14 21h3M21 17v4" /></>),
     shield: <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />,
     sliders: (<><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3" /><path d="M1 14h6M9 8h6M17 16h6" /></>),
     spark: (<><path d="m12 3 1.4 4.6L18 9l-4.6 1.4L12 15l-1.4-4.6L6 9l4.6-1.4L12 3Z" /><path d="m18.5 15 .7 2.3 2.3.7-2.3.7-.7 2.3-.7-2.3-2.3-.7 2.3-.7.7-2.3Z" /></>),
@@ -189,23 +240,23 @@ function MockSensorPicker() {
   return (
     <div className="mt-5 space-y-3 rounded-2xl bg-fill p-3 text-left text-xs font-semibold text-label-2">
       <label className="block">
-        Finger on the sensor (dev only)
+        Vân tay trên cảm biến (chỉ dùng khi phát triển)
         <select value={finger} onChange={(e) => { setFinger(e.target.value); write("mock_finger", e.target.value); }} className={field}>
-          <optgroup label="Registered">
+          <optgroup label="Đã đăng ký">
             {SAMPLES.filter((x) => x.enrolled).map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
           </optgroup>
-          <optgroup label="Not registered">
+          <optgroup label="Chưa đăng ký">
             {SAMPLES.filter((x) => !x.enrolled).map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
           </optgroup>
         </select>
       </label>
       <label className="block">
-        Service
+        Dịch vụ
         <select value={service} onChange={(e) => { setService(e.target.value); write("mock_service", e.target.value); }} className={field}>
-          <option value="normal">Normal</option>
-          <option value="slow">Too slow (timeout)</option>
-          <option value="offline">Network error</option>
-          <option value="error503">Server error 503</option>
+          <option value="normal">Bình thường</option>
+          <option value="slow">Quá chậm (hết thời gian chờ)</option>
+          <option value="offline">Lỗi mạng</option>
+          <option value="error503">Lỗi máy chủ 503</option>
         </select>
       </label>
     </div>
@@ -231,7 +282,7 @@ function BiometricModal({ label, onSuccess, onClose, onFailure }: {
     if (lockedFor <= 0) return;
     const t = setTimeout(() => {
       setLockedFor((n) => n - 1);
-      if (lockedFor === 1) setMessage("You can try again now.");
+      if (lockedFor === 1) setMessage("Bạn có thể thử lại.");
     }, 1000);
     return () => clearTimeout(t);
   }, [lockedFor]);
@@ -242,7 +293,7 @@ function BiometricModal({ label, onSuccess, onClose, onFailure }: {
     abortRef.current = ctrl;
     setPhase("scanning");
     setMessage("");
-    setStep("Scanning...");
+    setStep("Đang quét vân tay…");
 
     const result = await verifyFingerprint(label, ctrl.signal, setStep);
     if (ctrl.signal.aborted) return; // dialog was closed
@@ -257,19 +308,19 @@ function BiometricModal({ label, onSuccess, onClose, onFailure }: {
     setPhase("failed");
     if (result.reason === "no_match") {
       setMessage(result.attemptsLeft
-        ? `Fingerprint not recognised. ${result.attemptsLeft} ${result.attemptsLeft === 1 ? "attempt" : "attempts"} left.`
-        : "Fingerprint not recognised. Try again.");
+        ? `Không nhận diện được vân tay. Bạn còn ${result.attemptsLeft} lần thử.`
+        : "Không nhận diện được vân tay. Vui lòng thử lại.");
     } else if (result.reason === "locked") {
       setLockedFor(result.retryAfter ?? 30);
-      setMessage("Too many attempts.");
+      setMessage("Bạn đã thử quá nhiều lần.");
     } else if (result.reason === "timeout") {
-      setMessage("The check took too long. Try again.");
+      setMessage("Quá thời gian xác minh. Vui lòng thử lại.");
     } else if (result.reason === "network") {
-      setMessage("Can’t reach the verification service. Check your connection.");
+      setMessage("Không thể kết nối dịch vụ xác minh. Hãy kiểm tra kết nối mạng.");
     } else if (result.reason === "no_sensor") {
-      setMessage("No fingerprint sensor found on this device.");
+      setMessage("Không tìm thấy cảm biến vân tay trên thiết bị này.");
     } else {
-      setMessage("The verification service is unavailable. Try again later.");
+      setMessage("Dịch vụ xác minh hiện không khả dụng. Vui lòng thử lại sau.");
     }
   };
 
@@ -277,7 +328,7 @@ function BiometricModal({ label, onSuccess, onClose, onFailure }: {
 
   return (
     <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 px-6" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="Biometric authentication" onClick={(e) => e.stopPropagation()}
+      <div role="dialog" aria-modal="true" aria-label="Xác thực sinh trắc học" onClick={(e) => e.stopPropagation()}
         className="max-h-full w-full max-w-xs overflow-y-auto rounded-3xl bg-card p-7 text-center">
         <div className={`mx-auto mb-5 grid size-20 place-items-center rounded-full transition-colors
           ${phase === "done" ? "bg-emerald-100" : phase === "failed" ? "bg-rose-100" : phase === "scanning" ? "bg-indigo-100 animate-pulse" : "bg-fill"}`}>
@@ -285,17 +336,17 @@ function BiometricModal({ label, onSuccess, onClose, onFailure }: {
             className={`size-10 ${phase === "done" ? "text-emerald-600" : phase === "failed" ? "text-rose-600" : phase === "scanning" ? "text-accent" : "text-label-2"}`} />
         </div>
         <p className="text-lg font-bold">
-          {phase === "done" ? "Verified!" : phase === "failed" ? "Not verified" : "Biometric auth"}
+          {phase === "done" ? "Đã xác minh!" : phase === "failed" ? "Xác minh thất bại" : "Xác thực sinh trắc học"}
         </p>
         <p className="mt-1 text-sm text-label-2">
-          {phase === "done" && owner ? `${owner.name} · ${owner.role === "admin" ? "Admin" : "Member"}` : label}
+          {phase === "done" && owner ? `${owner.name} · ${owner.role === "admin" ? "Quản trị viên" : "Thành viên"}` : label}
         </p>
 
         <div role="status" aria-live="polite" className="min-h-5">
           {phase === "scanning" && <p className="mt-4 text-sm font-medium text-accent animate-pulse">{step}</p>}
           {phase === "failed" && (
             <p className="mt-4 text-sm font-medium text-rose-600">
-              {message}{locked ? ` Try again in ${lockedFor} s.` : ""}
+              {message}{locked ? ` Thử lại sau ${lockedFor} giây.` : ""}
             </p>
           )}
         </div>
@@ -304,10 +355,10 @@ function BiometricModal({ label, onSuccess, onClose, onFailure }: {
           <>
             <button type="button" onClick={startScan} disabled={locked}
               className="mt-5 min-h-11 w-full rounded-2xl bg-indigo-600 py-3 text-sm font-semibold text-white transition motion-safe:active:scale-[0.98] disabled:opacity-40">
-              {phase === "failed" ? "Try again" : "Scan fingerprint"}
+              {phase === "failed" ? "Thử lại" : "Quét vân tay"}
             </button>
             <button type="button" onClick={onClose} className="mt-2 min-h-11 w-full rounded-2xl py-2 text-sm font-semibold text-label-2">
-              Cancel
+              Hủy
             </button>
           </>
         )}
@@ -351,17 +402,17 @@ function DeviceDetailModal({
       // V10: LED on/off based on brightness slider
       onMqttLed(local.active);
       if (local.brightness !== undefined) {
-        addLog(device.name, `Brightness → ${local.brightness}% | MQTT V10`, userName);
+        addLog(device.name, `Độ sáng → ${local.brightness}% | MQTT V10`, userName);
       }
     }
     if (device.id === "purifier") {
       // V12: Fan speed (0-100)
       const speed = FAN_SPEED_BY_MODE[local.mode ?? "auto"] ?? 50;
       onMqttFanSpeed(local.active ? speed : 0);
-      addLog(device.name, `Fan ${local.active ? speed + "%" : "OFF"} | MQTT V12`, userName);
+      addLog(device.name, `Quạt ${local.active ? speed + "%" : "TẮT"} | MQTT V12`, userName);
     }
     if (device.id === "climate" && local.temperature !== undefined) {
-      addLog(device.name, `Set to ${local.temperature}°C · ${local.mode}`, userName);
+      addLog(device.name, `Đặt ${local.temperature}°C · ${MODE_LABELS[local.mode ?? ""] ?? local.mode}`, userName);
     }
     if (isSensor) {
       const temperature = local.sensorTemperature ?? 24;
@@ -381,7 +432,7 @@ function DeviceDetailModal({
     // V11: Send hex color to YoloHome LED
     onMqttLedColor(ledColor);
     onUpdate(device.id, { active: true });
-    addLog(device.name, `LED color → ${ledColor} | MQTT V11`, userName);
+    addLog(device.name, `Màu đèn LED → ${ledColor} | MQTT V11`, userName);
   };
 
   const unlockDoor = () => {
@@ -410,10 +461,10 @@ function DeviceDetailModal({
           </span>
           <div>
             <p className="font-bold">{device.name}</p>
-            <p className="text-xs text-label-2">{local.online ? "Online" : "Offline"}</p>
+            <p className="text-xs text-label-2">{local.online ? "Đang hoạt động" : "Ngoại tuyến"}</p>
           </div>
         </div>
-        <button type="button" onClick={onClose} aria-label="Close" className="relative hit-44 grid size-8 place-items-center rounded-full bg-fill text-label-2">
+        <button type="button" onClick={onClose} aria-label="Đóng" className="relative hit-44 grid size-8 place-items-center rounded-full bg-fill text-label-2">
           <Icon name="close" className="size-4" />
         </button>
       </div>
@@ -428,27 +479,27 @@ function DeviceDetailModal({
           <div className="space-y-5">
             <div>
               <div className="flex justify-between mb-2">
-                <p className="text-sm font-semibold text-label">Brightness</p>
+                <p className="text-sm font-semibold text-label">Độ sáng</p>
                 <p className="text-sm font-bold text-accent">{local.brightness}%</p>
               </div>
               <input type="range" min={0} max={100} value={local.brightness ?? 50}
                 onChange={(e) => setLocal({ ...local, brightness: +e.target.value })}
-                aria-label="Brightness"
+                aria-label="Độ sáng"
                 className="w-full accent-indigo-600" />
               <div className="flex justify-between mt-1 text-xs text-label-3">
                 <span>0%</span><span>100%</span>
               </div>
             </div>
             <div>
-              <p className="mb-2 text-sm font-semibold text-label">LED color (V11)</p>
+              <p className="mb-2 text-sm font-semibold text-label">Màu đèn LED (V11)</p>
               <div className="flex items-center gap-3">
                 <input type="color" value={ledColor} onChange={(e) => setLedColor(e.target.value)}
-                  aria-label="LED color"
+                  aria-label="Màu đèn LED"
                   className="size-11 cursor-pointer rounded-xl border border-line bg-card p-1" />
                 <span className="text-sm font-mono text-label-2">{ledColor}</span>
                 <button type="button" onClick={handleLedColorApply} disabled={!mqttConnected}
                   className="ml-auto rounded-full bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition active:scale-95 disabled:opacity-40">
-                  Apply color
+                  Áp dụng màu
                 </button>
               </div>
             </div>
@@ -458,29 +509,29 @@ function DeviceDetailModal({
         {device.id === "climate" && (
           <div className="space-y-5">
             <div>
-              <p className="mb-3 text-sm font-semibold text-label">Target temperature</p>
+              <p className="mb-3 text-sm font-semibold text-label">Nhiệt độ mục tiêu</p>
               <div className="flex items-center gap-4">
                 <button onClick={() => setLocal({ ...local, temperature: Math.max(16, (local.temperature ?? 22) - 1) })}
-                  aria-label="Decrease temperature"
+                  aria-label="Giảm nhiệt độ"
                   className="grid size-10 place-items-center rounded-full bg-fill text-label">
                   <Icon name="minus" className="size-4" />
                 </button>
                 <span className="text-3xl font-bold tabular-nums">{local.temperature}°C</span>
                 <button onClick={() => setLocal({ ...local, temperature: Math.min(30, (local.temperature ?? 22) + 1) })}
-                  aria-label="Increase temperature"
+                  aria-label="Tăng nhiệt độ"
                   className="grid size-10 place-items-center rounded-full bg-fill text-label">
                   <Icon name="plus" className="size-4" />
                 </button>
               </div>
             </div>
             <div>
-              <p className="mb-3 text-sm font-semibold text-label">Mode</p>
+              <p className="mb-3 text-sm font-semibold text-label">Chế độ</p>
               <div className="flex flex-wrap gap-2">
                 {CLIMATE_MODES.map((m) => (
                   <button key={m} onClick={() => setLocal({ ...local, mode: m })}
                     className={`rounded-full px-4 py-1.5 text-sm font-semibold capitalize transition
                       ${local.mode === m ? "bg-indigo-600 text-white" : "bg-fill text-label-2"}`}>
-                    {m}
+                    {MODE_LABELS[m] ?? m}
                   </button>
                 ))}
               </div>
@@ -490,13 +541,13 @@ function DeviceDetailModal({
 
         {device.id === "purifier" && (
           <div>
-            <p className="mb-3 text-sm font-semibold text-label">Fan mode</p>
+            <p className="mb-3 text-sm font-semibold text-label">Chế độ quạt</p>
             <div className="grid grid-cols-2 gap-2">
               {PURIFIER_MODES.map((m) => (
                 <button key={m} onClick={() => setLocal({ ...local, mode: m })}
                   className={`rounded-2xl py-3 text-sm font-semibold capitalize transition
                     ${local.mode === m ? "bg-sky-100 text-sky-700 ring-2 ring-sky-300" : "bg-fill text-label-2"}`}>
-                  {m}
+                  {MODE_LABELS[m] ?? m}
                 </button>
               ))}
             </div>
@@ -507,18 +558,18 @@ function DeviceDetailModal({
           <div className="space-y-3">
             <div className={`rounded-2xl p-4 text-center ${local.active ? "bg-emerald-50" : "bg-amber-50"}`}>
               <Icon name="lock" className={`mx-auto mb-2 size-8 ${local.active ? "text-emerald-600" : "text-amber-600"}`} />
-              <p className="font-bold">{local.active ? "Door is locked" : "Door is unlocked"}</p>
+              <p className="font-bold">{local.active ? "Cửa đang khóa" : "Cửa đang mở khóa"}</p>
               <p className="mt-1 text-xs text-label-2">{local.detail}</p>
             </div>
             {local.active ? (
               <button onClick={unlockDoor}
                 className="w-full rounded-2xl bg-amber-700 py-3 text-sm font-semibold text-white transition active:scale-95">
-                Unlock (requires biometric)
+                Mở khóa (cần xác thực sinh trắc học)
               </button>
             ) : (
               <button onClick={lockDoor}
                 className="w-full rounded-2xl bg-emerald-600 py-3 text-sm font-semibold text-white transition active:scale-95">
-                Lock door
+                Khóa cửa
               </button>
             )}
           </div>
@@ -537,10 +588,10 @@ function DeviceDetailModal({
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-bold">
-                    {motionSimulated ? "Motion event sent" : "Motion detector"}
+                    {motionSimulated ? "Đã gửi sự kiện chuyển động" : "Cảm biến chuyển động"}
                   </p>
                   <p className="text-xs text-label-2">
-                    {motionSimulated ? "A new security alert was created." : "Generate a test event for UC-10."}
+                    {motionSimulated ? "Đã tạo cảnh báo an ninh mới." : "Tạo sự kiện thử nghiệm UC-10."}
                   </p>
                 </div>
               </div>
@@ -549,18 +600,18 @@ function DeviceDetailModal({
                 setMotionSimulated(true);
               }}
                 className="mt-4 w-full rounded-2xl bg-violet-600 py-3 text-sm font-semibold text-white transition active:scale-95">
-                Simulate Motion
+                Mô phỏng chuyển động
               </button>
             </div>
 
             <div>
               <div className="mb-2 flex items-center justify-between">
-                <p className="text-sm font-semibold text-label">Temperature</p>
+                <p className="text-sm font-semibold text-label">Nhiệt độ</p>
                 <p className="text-sm font-bold text-rose-600">{local.sensorTemperature ?? 24}°C</p>
               </div>
               <input type="range" min={10} max={40} value={local.sensorTemperature ?? 24}
                 onChange={(e) => setLocal({ ...local, sensorTemperature: +e.target.value })}
-                aria-label="Simulated sensor temperature"
+                aria-label="Nhiệt độ cảm biến mô phỏng"
                 className="w-full accent-rose-500" />
               <div className="mt-1 flex justify-between text-xs text-label-3">
                 <span>10°C</span><span>40°C</span>
@@ -569,12 +620,12 @@ function DeviceDetailModal({
 
             <div>
               <div className="mb-2 flex items-center justify-between">
-                <p className="text-sm font-semibold text-label">Light level</p>
+                <p className="text-sm font-semibold text-label">Cường độ ánh sáng</p>
                 <p className="text-sm font-bold text-amber-600">{local.lightLevel ?? 300} lux</p>
               </div>
               <input type="range" min={0} max={1000} step={10} value={local.lightLevel ?? 300}
                 onChange={(e) => setLocal({ ...local, lightLevel: +e.target.value })}
-                aria-label="Simulated sensor light level"
+                aria-label="Cường độ ánh sáng cảm biến mô phỏng"
                 className="w-full accent-amber-500" />
               <div className="mt-1 flex justify-between text-xs text-label-3">
                 <span>0 lux</span><span>1,000 lux</span>
@@ -582,8 +633,8 @@ function DeviceDetailModal({
             </div>
 
             <div className="rounded-2xl bg-card-muted p-3 text-xs leading-relaxed text-label-2">
-              Enabled automation rules run when sensor data is applied.
-              Try above 28°C or below 50 lux.
+              Các quy tắc tự động hóa đang bật sẽ chạy khi áp dụng dữ liệu cảm biến.
+              Thử đặt trên 28°C hoặc dưới 50 lux.
             </div>
           </div>
         )}
@@ -591,7 +642,7 @@ function DeviceDetailModal({
         {device.id !== "door" && (
           <button onClick={save}
             className="mt-6 w-full rounded-2xl bg-ink py-3 text-sm font-semibold text-on-ink transition active:scale-95">
-            {isSensor ? "Apply sensor data" : "Save changes"}
+            {isSensor ? "Áp dụng dữ liệu cảm biến" : "Lưu thay đổi"}
           </button>
         )}
       </div>
@@ -629,51 +680,51 @@ function ScheduleModal({
   return (
     <div className="absolute inset-x-0 bottom-0 z-40 rounded-t-3xl bg-card pb-8 shadow-2xl">
       <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-line-subtle">
-        <p className="font-bold">Add schedule</p>
-        <button type="button" onClick={onClose} aria-label="Close" className="relative hit-44 grid size-8 place-items-center rounded-full bg-fill text-label-2">
+        <p className="font-bold">Thêm lịch</p>
+        <button type="button" onClick={onClose} aria-label="Đóng" className="relative hit-44 grid size-8 place-items-center rounded-full bg-fill text-label-2">
           <Icon name="close" className="size-4" />
         </button>
       </div>
       <div className="space-y-4 px-6 pt-5">
         <div>
-          <p className="mb-2 text-sm font-semibold text-label">Device</p>
+          <p className="mb-2 text-sm font-semibold text-label">Thiết bị</p>
           <select value={deviceId} onChange={(e) => setDeviceId(e.target.value)}
             className="w-full rounded-2xl border border-line bg-card px-4 py-2.5 text-base font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500">
             {devices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
         </div>
         <div>
-          <p className="mb-2 text-sm font-semibold text-label">Time</p>
+          <p className="mb-2 text-sm font-semibold text-label">Thời gian</p>
           <input type="time" value={time} onChange={(e) => setTime(e.target.value)}
             className="w-full rounded-2xl border border-line px-4 py-2.5 text-base font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500" />
         </div>
         <div>
-          <p className="mb-2 text-sm font-semibold text-label">Action</p>
+          <p className="mb-2 text-sm font-semibold text-label">Thao tác</p>
           <div className="flex gap-2">
             {(["on", "off"] as const).map((a) => (
               <button key={a} onClick={() => setAction(a)}
                 className={`flex-1 rounded-2xl py-2.5 text-sm font-semibold capitalize transition
                   ${action === a ? "bg-indigo-600 text-white" : "bg-fill text-label-2"}`}>
-                Turn {a}
+                {a === "on" ? "Bật" : "Tắt"}
               </button>
             ))}
           </div>
         </div>
         <div>
-          <p className="mb-2 text-sm font-semibold text-label">Repeat</p>
+          <p className="mb-2 text-sm font-semibold text-label">Lặp lại</p>
           <div className="flex gap-1">
             {DAYS_SHORT.map((d) => (
               <button key={d} onClick={() => toggleDay(d)}
                 className={`flex-1 rounded-xl py-1.5 text-xs font-semibold transition
                   ${days.includes(d) ? "bg-indigo-600 text-white" : "bg-fill text-label-2"}`}>
-                {d[0]}
+                {DAY_LABELS[d]}
               </button>
             ))}
           </div>
         </div>
         <button onClick={submit}
           className="w-full rounded-2xl bg-ink py-3 text-sm font-semibold text-on-ink transition active:scale-95">
-          Save schedule
+          Lưu lịch
         </button>
       </div>
     </div>
@@ -681,108 +732,46 @@ function ScheduleModal({
 }
 
 // ─── Add device modal ─────────────────────────────────────────────────────────
+// Pick a type (light, fan, air conditioner), search the catalog, tap a result to see its details, then add it.
 
-const ALLOWED_PROTOCOLS = ["Zigbee", "Wi-Fi", "Matter"];
-const ALLOWED_ENCRYPTION = ["AES-128", "AES-256", "TLS1.2", "TLS1.3"];
-const SAMPLE_QR = [
-  { label: "Smart bulb", code: "SH1;TYPE=Light;MODEL=LB-200;SN=LB200-48213;PROTO=Zigbee;ENC=AES-128" },
-  { label: "Air purifier", code: "SH1;TYPE=Air purifier;MODEL=AP-90;SN=AP090-77120;PROTO=Wi-Fi;ENC=TLS1.3" },
-  { label: "Unknown plug", code: "SH1;TYPE=Plug;MODEL=PG-10;SN=PG010-11902;PROTO=Zigbee;ENC=AES-128" },
-  { label: "Insecure sensor", code: "SH1;TYPE=Sensor;MODEL=SN-5;SN=SN005-33410;PROTO=Bluetooth;ENC=none" },
-];
+const KIND_COLOR: Record<CatalogKind, string> = {
+  light: "bg-amber-100 text-amber-700",
+  fan: "bg-sky-100 text-sky-700",
+  ac: "bg-rose-100 text-rose-600",
+};
 
-type QrCheck = { label: string; ok: boolean };
-type QrResult = { valid: boolean; checks: QrCheck[]; type?: string; model?: string; serial?: string; protocol?: string };
-
-function validateQr(raw: string, existingSerials: string[]): QrResult {
-  const parts = raw.trim().split(";");
-  const f: Record<string, string> = {};
-  parts.slice(1).forEach((kv) => {
-    const i = kv.indexOf("=");
-    if (i > 0) f[kv.slice(0, i).trim().toUpperCase()] = kv.slice(i + 1).trim();
-  });
-  const formatOk = parts[0] === "SH1" && !!f.TYPE && !!f.SN && !!f.PROTO && !!f.ENC;
-  const checks: QrCheck[] = [
-    { label: "Valid SmartHome code format", ok: formatOk },
-    { label: "Supported device type", ok: DEVICE_TYPES.includes(f.TYPE) },
-    { label: "Serial number format (XXXXX-00000)", ok: /^[A-Z0-9]{3,6}-\d{5}$/.test(f.SN ?? "") },
-    { label: "Approved protocol (Zigbee, Wi-Fi, Matter)", ok: ALLOWED_PROTOCOLS.includes(f.PROTO) },
-    { label: "Encrypted transport (AES / TLS)", ok: ALLOWED_ENCRYPTION.includes(f.ENC) },
-    { label: "Not already registered", ok: formatOk && !existingSerials.includes(f.SN) },
-  ];
-  return { valid: checks.every((c) => c.ok), checks, type: f.TYPE, model: f.MODEL, serial: f.SN, protocol: f.PROTO };
-}
-
-function AddDeviceModal({ existingSerials, onSave, onClose }: { existingSerials: string[]; onSave: (d: Device) => void; onClose: () => void }) {
-  const [qrOpen, setQrOpen] = useState(false);
-  const [scanning, setScanning] = useState(false);
-  const [manualCode, setManualCode] = useState("");
-  const [qr, setQr] = useState<QrResult | null>(null);
+function AddDeviceModal({ onSave, onClose }: { onSave: (d: Device) => void; onClose: () => void }) {
+  const [kind, setKind] = useState<CatalogKind | null>(null);
+  const [query, setQuery] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [name, setName] = useState("");
-  const [type, setType] = useState(DEVICE_TYPES[0]);
+  const [nameEdited, setNameEdited] = useState(false);
   const [room, setRoom] = useState(ROOMS[0]);
-  const [brightness, setBrightness] = useState(70);
-  const [temperature, setTemperature] = useState(22);
-  const [climateMode, setClimateMode] = useState("auto");
-  const [purifierMode, setPurifierMode] = useState("auto");
-  const [locked, setLocked] = useState(true);
 
-  const iconForType: Record<string, IconName> = {
-    Light: "bulb", Climate: "thermometer", "Air purifier": "air", Lock: "lock", Sensor: "wifi",
-  };
-  const colorForType: Record<string, string> = {
-    Light: "bg-amber-100 text-amber-700", Climate: "bg-rose-100 text-rose-600",
-    "Air purifier": "bg-sky-100 text-sky-700", Lock: "bg-emerald-100 text-emerald-700",
-    Sensor: "bg-violet-100 text-violet-700",
+  const category = CATEGORIES.find((c) => c.kind === kind) ?? null;
+  const results = useMemo(() => (kind ? searchProducts(kind, query) : []), [kind, query]);
+  // A selection only counts while it is still among the results.
+  const selected = results.find((p) => p.id === selectedId) ?? null;
+
+  const chooseKind = (k: CatalogKind) => {
+    if (k === kind) return;
+    setKind(k);
+    setQuery("");
+    setSelectedId(null);
   };
 
-  const runScan = (code: string) => {
-    setScanning(true);
-    setQr(null);
-    window.setTimeout(() => {
-      const result = validateQr(code, existingSerials);
-      setQr(result);
-      setScanning(false);
-      if (result.valid && result.type) {
-        setType(result.type);
-        setName((n) => n || `${result.type} ${result.model ?? ""}`.trim());
-      }
-    }, 1200);
+  const choose = (id: string, productName: string) => {
+    setSelectedId(id);
+    if (!nameEdited) setName(productName);
   };
 
   const submit = () => {
-    if (!name.trim() || !qr?.valid) return;
-    const typeSettings: Record<string, Partial<Device>> = {
-      Light: {
-        brightness,
-        detail: `1 bulb · ${brightness}%`,
-      },
-      Climate: {
-        temperature,
-        mode: climateMode,
-        detail: `${temperature}° · ${climateMode[0].toUpperCase()}${climateMode.slice(1)}`,
-      },
-      "Air purifier": {
-        mode: purifierMode,
-        detail: `Fan · ${purifierMode[0].toUpperCase()}${purifierMode.slice(1)}`,
-      },
-      Lock: {
-        active: locked,
-        detail: `${locked ? "Locked" : "Unlocked"} · Just added`,
-      },
-      Sensor: {
-        sensorTemperature: 24,
-        lightLevel: 300,
-        detail: "24°C · 300 lux",
-      },
-    };
+    if (!selected || !category || !name.trim()) return;
 
     onSave({
-      id: `dev-${Date.now()}`, name: name.trim(),
-      detail: `${room} · Offline`, icon: iconForType[type] ?? "wifi",
-      color: colorForType[type] ?? "bg-fill text-label",
-      active: false, online: false, room, type, serial: qr?.serial,
-      ...typeSettings[type],
+      id: `dev-${Date.now()}`, name: name.trim(), detail: `${roomLabel(room)} · Ngoại tuyến`,
+      icon: category.icon, color: KIND_COLOR[category.kind],
+      active: false, online: false, room, type: category.deviceType,
     });
     onClose();
   };
@@ -790,196 +779,116 @@ function AddDeviceModal({ existingSerials, onSave, onClose }: { existingSerials:
   return (
     <div className="absolute inset-x-0 bottom-0 z-40 flex max-h-full flex-col rounded-t-3xl bg-card pb-8 shadow-2xl">
       <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-line-subtle">
-        <p className="font-bold">Add device</p>
-        <button type="button" onClick={onClose} aria-label="Close" className="relative hit-44 grid size-8 place-items-center rounded-full bg-fill text-label-2">
+        <p className="font-bold">Thêm thiết bị</p>
+        <button type="button" onClick={onClose} aria-label="Đóng" className="relative hit-44 grid size-8 place-items-center rounded-full bg-fill text-label-2">
           <Icon name="close" className="size-4" />
         </button>
       </div>
+
       <div className="space-y-4 overflow-y-auto px-6 pt-5">
-        <div className="rounded-2xl bg-card-muted p-4 ring-1 ring-line">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Icon name="qr" className="size-4 text-accent" />
-              <p className="text-sm font-semibold text-label">Verify device by QR</p>
-            </div>
-            {qr?.valid ? (
-              <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-700">Verified</span>
-            ) : (
-              <button type="button" onClick={() => setQrOpen((o) => !o)}
-                className="rounded-full bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white">
-                {qrOpen ? "Hide" : "Scan QR"}
-              </button>
-            )}
-          </div>
-          {!qr?.valid && !qrOpen && (
-            <p className="mt-2 text-xs text-label-2">Scan the code on the device to check it meets system requirements before adding.</p>
-          )}
-          {qrOpen && (
-            <div className="mt-3 space-y-3">
-              <div className="relative mx-auto grid aspect-square w-40 place-items-center overflow-hidden rounded-2xl bg-slate-900">
-                <div className="absolute inset-4 rounded-xl border-2 border-dashed border-card/40" />
-                <Icon name="qr" className="size-12 text-white/30" />
-                {scanning && <div className="qr-scan-line absolute inset-x-4 h-0.5 bg-indigo-400 shadow-[0_0_12px_2px_rgba(129,140,248,0.9)]" />}
-              </div>
-              <p className="text-center text-xs text-label-2">{scanning ? "Reading code…" : "Point at the device label, or pick a sample code"}</p>
-              <div className="flex flex-wrap gap-2">
-                {SAMPLE_QR.map((s) => (
-                  <button key={s.label} type="button" disabled={scanning} onClick={() => { setManualCode(s.code); runScan(s.code); }}
-                    className="rounded-full bg-card px-3 py-1.5 text-xs font-semibold text-label-2 ring-1 ring-line disabled:opacity-40">
-                    {s.label}
-                  </button>
-                ))}
-              </div>
-              <div className="flex gap-2">
-                <input value={manualCode} onChange={(e) => setManualCode(e.target.value)}
-                  placeholder="Or paste device code"
-                  aria-label="Device code"
-                  className="min-w-0 flex-1 rounded-xl border border-line px-3 py-2 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-                <button type="button" disabled={scanning || !manualCode.trim()} onClick={() => runScan(manualCode)}
-                  className="rounded-xl bg-ink px-3 text-xs font-semibold text-on-ink disabled:opacity-40">
-                  Check
-                </button>
-              </div>
-            </div>
-          )}
-          {qr && (
-            <div className="mt-3 space-y-1.5" aria-live="polite">
-              {qr.checks.map((c) => (
-                <div key={c.label} className="flex items-center gap-2 text-xs">
-                  <span className={`grid size-4 shrink-0 place-items-center rounded-full ${c.ok ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-600"}`}>
-                    <Icon name={c.ok ? "check" : "close"} className="size-3" />
-                  </span>
-                  <span className={c.ok ? "text-label-2" : "font-semibold text-rose-600"}>{c.label}</span>
-                </div>
-              ))}
-              {qr.valid ? (
-                <p className="pt-1 text-xs text-label-2">{qr.type} · {qr.model} · {qr.serial} · {qr.protocol}</p>
-              ) : (
-                <p className="pt-1 text-xs font-semibold text-rose-600">Device is invalid and cannot be added.</p>
-              )}
-            </div>
-          )}
-        </div>
+        {/* 1. Type */}
         <div>
-          <p className="mb-2 text-sm font-semibold text-label">Device name</p>
-          <input value={name} onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Bedroom lamp"
-            className="w-full rounded-2xl border border-line px-4 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-        </div>
-        <div>
-          <p className="mb-2 text-sm font-semibold text-label">Type</p>
-          <div className="flex flex-wrap gap-2">
-            {DEVICE_TYPES.map((t) => (
-              <button key={t} onClick={() => setType(t)}
-                className={`rounded-full px-3 py-1.5 text-xs font-semibold transition
-                  ${type === t ? "bg-indigo-600 text-white" : "bg-fill text-label-2"}`}>
-                {t}
+          <p className="mb-2 text-sm font-semibold text-label">Loại thiết bị</p>
+          <div className="grid grid-cols-3 gap-2">
+            {CATEGORIES.map((c) => (
+              <button key={c.kind} type="button" onClick={() => chooseKind(c.kind)} aria-pressed={kind === c.kind}
+                className={`flex min-h-11 flex-col items-center justify-center gap-1 rounded-2xl py-2.5 text-sm font-semibold transition
+                  ${kind === c.kind ? "bg-indigo-600 text-white" : "bg-fill text-label-2"}`}>
+                <Icon name={c.icon} className="size-5" />
+                {c.label}
               </button>
             ))}
           </div>
         </div>
-        {type === "Light" && (
-          <div className="rounded-2xl bg-amber-50 p-4 ring-1 ring-amber-100">
-            <div className="mb-2 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Icon name="bulb" className="size-4 text-amber-600" />
-                <p className="text-sm font-semibold text-label">Initial brightness</p>
-              </div>
-              <p className="text-sm font-bold text-amber-700">{brightness}%</p>
-            </div>
-            <input type="range" min={0} max={100} value={brightness}
-              onChange={(e) => setBrightness(+e.target.value)}
-              aria-label="Initial light brightness"
-              className="w-full accent-amber-500" />
-            <div className="mt-1 flex justify-between text-xs text-label-3">
-              <span>0%</span><span>100%</span>
-            </div>
+
+        {/* 2. Search */}
+        <div>
+          <label htmlFor="device-search" className="mb-2 block text-sm font-semibold text-label">Tìm thiết bị</label>
+          <input id="device-search" type="search" inputMode="search" autoComplete="off" enterKeyHint="search"
+            value={query} onChange={(e) => setQuery(e.target.value)} disabled={!kind}
+            placeholder={kind ? "Nhập tên, thương hiệu hoặc model" : "Chọn loại thiết bị trước"}
+            className="w-full rounded-2xl border border-line px-4 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50" />
+        </div>
+
+        {!kind && (
+          <p className="text-xs text-label-2">Chọn loại thiết bị, sau đó nhập tên, thương hiệu hoặc model để tìm.</p>
+        )}
+
+        {/* 3. Details of the tapped result, right under the search box */}
+        {selected && category && (
+          <div className="rounded-2xl bg-card-muted p-4 ring-1 ring-line" aria-live="polite">
+            <p className="text-xs font-semibold uppercase tracking-wide text-label-2">{category.title}</p>
+            <p className="mt-1 font-bold">{selected.name}</p>
+            <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+              <dt className="text-label-2">Thương hiệu</dt><dd className="font-semibold">{selected.brand}</dd>
+              <dt className="text-label-2">Mã kiểu máy</dt><dd className="font-semibold">{selected.model}</dd>
+              {selected.power && (<><dt className="text-label-2">Công suất</dt><dd className="font-semibold">{selected.power}</dd></>)}
+              <dt className="text-label-2">Kết nối</dt><dd className="font-semibold">Wi-Fi</dd>
+            </dl>
           </div>
         )}
-        {type === "Climate" && (
-          <div className="space-y-4 rounded-2xl bg-rose-50 p-4 ring-1 ring-rose-100">
+
+        {/* 4. Matching devices (scrolls) or "not suitable" */}
+        {kind && results.length === 0 && (
+          <div role="status" className="rounded-2xl bg-rose-50 p-4 text-center ring-1 ring-rose-100">
+            <p className="font-semibold text-rose-600">Thiết bị không phù hợp</p>
+            <p className="mt-1 text-xs text-label-2">
+              Không tìm thấy “{query.trim()}” trong nhóm {category?.title}. Hãy kiểm tra lại tên, thương hiệu hoặc model.
+            </p>
+          </div>
+        )}
+        {kind && results.length > 0 && (
+          <div>
+            <p className="mb-2 text-xs text-label-2" aria-live="polite">{results.length} thiết bị phù hợp</p>
+            <ul className="max-h-60 divide-y divide-line-subtle overflow-y-auto rounded-2xl ring-1 ring-line">
+              {results.map((p) => {
+                const isSelected = p.id === selected?.id;
+                return (
+                  <li key={p.id}>
+                    <button type="button" onClick={() => choose(p.id, p.name)} aria-pressed={isSelected}
+                      className={`flex min-h-12 w-full items-center gap-3 px-4 py-2.5 text-left transition ${isSelected ? "bg-indigo-50" : "hover:bg-card-muted"}`}>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-semibold">{p.name}</span>
+                        <span className="block text-xs text-label-2">{p.brand} · {p.model}</span>
+                      </span>
+                      {p.power && <span className="shrink-0 text-xs font-semibold text-label-2">{p.power}</span>}
+                      {isSelected && <Icon name="check" className="size-4 shrink-0 text-accent" />}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+
+        {/* 5. Name and room, once a device is chosen */}
+        {selected && category && (
+          <>
             <div>
-              <div className="mb-2 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Icon name="thermometer" className="size-4 text-rose-600" />
-                  <p className="text-sm font-semibold text-label">Target temperature</p>
-                </div>
-                <p className="text-sm font-bold text-rose-600">{temperature}°C</p>
-              </div>
-              <input type="range" min={16} max={30} value={temperature}
-                onChange={(e) => setTemperature(+e.target.value)}
-                aria-label="Initial climate temperature"
-                className="w-full accent-rose-500" />
-              <div className="mt-1 flex justify-between text-xs text-label-3">
-                <span>16°C</span><span>30°C</span>
-              </div>
+              <label htmlFor="device-name" className="mb-2 block text-sm font-semibold text-label">Tên thiết bị</label>
+              <input id="device-name" value={name} onChange={(e) => { setName(e.target.value); setNameEdited(true); }}
+                placeholder="Ví dụ: Đèn phòng ngủ"
+                className="w-full rounded-2xl border border-line px-4 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500" />
             </div>
+
             <div>
-              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-label-2">Mode</p>
+              <p className="mb-2 text-sm font-semibold text-label">Phòng</p>
               <div className="flex flex-wrap gap-2">
-                {CLIMATE_MODES.map((mode) => (
-                  <button key={mode} type="button" onClick={() => setClimateMode(mode)}
-                    className={`rounded-full px-3 py-1.5 text-xs font-semibold capitalize transition ${
-                      climateMode === mode ? "bg-rose-600 text-white" : "bg-card text-label-2"
-                    }`}>
-                    {mode}
+                {ROOMS.map((r) => (
+                  <button key={r} type="button" onClick={() => setRoom(r)} aria-pressed={room === r}
+                    className={`min-h-9 rounded-full px-3 py-1.5 text-xs font-semibold transition
+                      ${room === r ? "bg-indigo-600 text-white" : "bg-fill text-label-2"}`}>
+                    {r}
                   </button>
                 ))}
               </div>
             </div>
-          </div>
+          </>
         )}
-        {type === "Air purifier" && (
-          <div className="rounded-2xl bg-sky-50 p-4 ring-1 ring-sky-100">
-            <div className="mb-3 flex items-center gap-2">
-              <Icon name="air" className="size-4 text-sky-600" />
-              <p className="text-sm font-semibold text-label">Initial fan mode</p>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              {PURIFIER_MODES.map((mode) => (
-                <button key={mode} type="button" onClick={() => setPurifierMode(mode)}
-                  className={`rounded-xl py-2 text-xs font-semibold capitalize transition ${
-                    purifierMode === mode ? "bg-sky-600 text-white" : "bg-card text-label-2"
-                  }`}>
-                  {mode}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-        {type === "Lock" && (
-          <div className="rounded-2xl bg-emerald-50 p-4 ring-1 ring-emerald-100">
-            <div className="mb-3 flex items-center gap-2">
-              <Icon name="lock" className="size-4 text-emerald-600" />
-              <p className="text-sm font-semibold text-label">Initial lock state</p>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              {[true, false].map((isLocked) => (
-                <button key={String(isLocked)} type="button" onClick={() => setLocked(isLocked)}
-                  className={`rounded-xl py-2.5 text-xs font-semibold transition ${
-                    locked === isLocked ? "bg-emerald-600 text-white" : "bg-card text-label-2"
-                  }`}>
-                  {isLocked ? "Locked" : "Unlocked"}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-        <div>
-          <p className="mb-2 text-sm font-semibold text-label">Room</p>
-          <div className="flex flex-wrap gap-2">
-            {ROOMS.map((r) => (
-              <button key={r} type="button" onClick={() => setRoom(r)}
-                className={`rounded-full px-3 py-1.5 text-xs font-semibold transition
-                  ${room === r ? "bg-indigo-600 text-white" : "bg-fill text-label-2"}`}>
-                {r}
-              </button>
-            ))}
-          </div>
-        </div>
-        <button onClick={submit} disabled={!name.trim() || !qr?.valid}
-          className="w-full rounded-2xl bg-ink py-3 text-sm font-semibold text-on-ink transition active:scale-95 disabled:opacity-40">
-          {qr?.valid ? "Add device" : "Scan QR to enable"}
+
+        <button type="button" onClick={submit} disabled={!selected || !name.trim()}
+          className="min-h-11 w-full rounded-2xl bg-ink py-3 text-sm font-semibold text-on-ink transition motion-safe:active:scale-[0.98] disabled:opacity-40">
+          {selected ? "Thêm thiết bị" : "Chọn một thiết bị để thêm"}
         </button>
       </div>
     </div>
@@ -1018,26 +927,26 @@ function LoginScreen({
         <div className="mb-4 grid size-14 place-items-center rounded-3xl bg-indigo-600 text-white shadow-lg shadow-indigo-200">
           <Icon name="home" className="size-7" />
         </div>
-        <h1 className="text-2xl font-bold tracking-tight">Welcome back</h1>
-        <p className="mt-1 text-sm text-label-2">Sign in to your smart home</p>
+        <h1 className="text-2xl font-bold tracking-tight">Chào mừng trở lại</h1>
+        <p className="mt-1 text-sm text-label-2">Đăng nhập vào ngôi nhà thông minh của bạn</p>
       </div>
 
       <div className="space-y-3">
         <div>
-          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-label-2">Username</label>
+          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-label-2">Tên đăng nhập</label>
           <input value={username} onChange={(e) => setUsername(e.target.value)}
             placeholder="alex"
             className="w-full rounded-2xl border border-line bg-card px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500" />
         </div>
         <div>
-          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-label-2">Password</label>
+          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-label-2">Mật khẩu</label>
           <div className="relative">
             <input type={showPwd ? "text" : "password"} value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••"
               className="w-full rounded-2xl border border-line bg-card px-4 py-3 pr-11 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500" />
             <button type="button" onClick={() => setShowPwd(!showPwd)}
-              aria-label={showPwd ? "Hide password" : "Show password"}
+              aria-label={showPwd ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
               className="hit-44 absolute right-3 top-1/2 -translate-y-1/2 text-label-2">
               <Icon name={showPwd ? "eyeOff" : "eye"} className="size-5" />
             </button>
@@ -1046,18 +955,18 @@ function LoginScreen({
         {error && <p className="text-xs font-medium text-red-500">{error}</p>}
         <button onClick={submit} disabled={busy}
           className="w-full rounded-2xl bg-indigo-600 py-3 text-sm font-bold text-white shadow-lg shadow-indigo-200 transition active:scale-95 disabled:opacity-60">
-          {busy ? "Signing in…" : "Sign in"}
+          {busy ? "Đang đăng nhập…" : "Đăng nhập"}
         </button>
         <button onClick={onBiometric}
           className="flex w-full items-center justify-center gap-2 rounded-2xl border border-line py-3 text-sm font-semibold text-label transition active:scale-95">
           <Icon name="fingerprint" className="size-5 text-accent" />
-          Sign in with biometric
+          Đăng nhập bằng sinh trắc học
         </button>
       </div>
 
       <div className="my-5 flex items-center gap-3">
         <span className="h-px flex-1 bg-line" />
-        <span className="text-xs font-semibold uppercase tracking-wide text-label-3">Quick login</span>
+        <span className="text-xs font-semibold uppercase tracking-wide text-label-3">Đăng nhập nhanh</span>
         <span className="h-px flex-1 bg-line" />
       </div>
 
@@ -1068,7 +977,7 @@ function LoginScreen({
             <Icon name="shield" className="size-4" />
           </span>
           <span className="block text-sm font-bold text-label">Alex</span>
-          <span className="mt-0.5 block text-xs font-semibold text-accent">Administrator</span>
+          <span className="mt-0.5 block text-xs font-semibold text-accent">Quản trị viên</span>
         </button>
         <button type="button" onClick={() => quickLogin("mai")}
           className="rounded-2xl bg-violet-50 p-3 text-left ring-1 ring-violet-100 transition hover:bg-violet-100 active:scale-95">
@@ -1076,15 +985,15 @@ function LoginScreen({
             <Icon name="profile" className="size-4" />
           </span>
           <span className="block text-sm font-bold text-label">Mai</span>
-          <span className="mt-0.5 block text-xs font-semibold text-violet-600">Member</span>
+          <span className="mt-0.5 block text-xs font-semibold text-violet-600">Thành viên</span>
         </button>
       </div>
 
       <p className="mt-6 text-center text-sm text-label-2">
-        {"Don't have an account? "}
-        <button onClick={onRegister} className="font-semibold text-accent">Register</button>
+        {"Chưa có tài khoản? "}
+        <button onClick={onRegister} className="font-semibold text-accent">Đăng ký</button>
       </p>
-      <p className="mt-4 text-center text-xs text-label-3">Demo password: 1234</p>
+      <p className="mt-4 text-center text-xs text-label-3">Mật khẩu dùng thử: 1234</p>
     </div>
   );
 }
@@ -1104,9 +1013,9 @@ function RegisterScreen({
   const [busy, setBusy] = useState(false);
 
   const submit = async () => {
-    if (!name || !username || !password) { setError("All fields are required."); return; }
-    if (password !== confirm) { setError("Passwords do not match."); return; }
-    if (password.length < 4) { setError("Password must be at least 4 characters."); return; }
+    if (!name || !username || !password) { setError("Vui lòng điền đầy đủ các trường."); return; }
+    if (password !== confirm) { setError("Mật khẩu xác nhận không khớp."); return; }
+    if (password.length < 4) { setError("Mật khẩu phải có ít nhất 4 ký tự."); return; }
     setError("");
     setBusy(true);
     const err = await onRegister(name, username, password);
@@ -1118,15 +1027,15 @@ function RegisterScreen({
     <div className="flex h-full flex-col justify-center px-7">
       <button onClick={onBack} className="mb-6 flex items-center gap-1 text-sm font-semibold text-label-2">
         <Icon name="arrow" className="size-4 rotate-180" />
-        Back to login
+        Quay lại đăng nhập
       </button>
-      <h1 className="text-2xl font-bold tracking-tight">Create account</h1>
-      <p className="mt-1 mb-6 text-sm text-label-2">Join your smart home system</p>
+      <h1 className="text-2xl font-bold tracking-tight">Tạo tài khoản</h1>
+      <p className="mt-1 mb-6 text-sm text-label-2">Tham gia hệ thống nhà thông minh của bạn</p>
 
       <div className="space-y-3">
         {[
-          { label: "Full name", value: name, setter: setName, placeholder: "Alex Nguyen", type: "text" },
-          { label: "Username", value: username, setter: setUsername, placeholder: "alex", type: "text" },
+          { label: "Họ và tên", value: name, setter: setName, placeholder: "Alex Nguyen", type: "text" },
+          { label: "Tên đăng nhập", value: username, setter: setUsername, placeholder: "alex", type: "text" },
         ].map((field) => (
           <div key={field.label}>
             <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-label-2">{field.label}</label>
@@ -1136,20 +1045,20 @@ function RegisterScreen({
           </div>
         ))}
         <div>
-          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-label-2">Password</label>
+          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-label-2">Mật khẩu</label>
           <div className="relative">
             <input type={showPwd ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)}
-              placeholder="Min. 4 characters"
+              placeholder="Tối thiểu 4 ký tự"
               className="w-full rounded-2xl border border-line bg-card px-4 py-3 pr-11 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500" />
             <button type="button" onClick={() => setShowPwd(!showPwd)}
-              aria-label={showPwd ? "Hide password" : "Show password"}
+              aria-label={showPwd ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
               className="hit-44 absolute right-3 top-1/2 -translate-y-1/2 text-label-2">
               <Icon name={showPwd ? "eyeOff" : "eye"} className="size-5" />
             </button>
           </div>
         </div>
         <div>
-          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-label-2">Confirm password</label>
+          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-label-2">Xác nhận mật khẩu</label>
           <input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)}
             placeholder="••••••"
             className="w-full rounded-2xl border border-line bg-card px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500" />
@@ -1157,7 +1066,7 @@ function RegisterScreen({
         {error && <p className="text-xs font-medium text-red-500">{error}</p>}
         <button onClick={submit} disabled={busy}
           className="w-full rounded-2xl bg-indigo-600 py-3 text-sm font-bold text-white shadow-lg shadow-indigo-200 transition active:scale-95 disabled:opacity-60">
-          {busy ? "Creating…" : "Create account"}
+          {busy ? "Đang tạo tài khoản…" : "Tạo tài khoản"}
         </button>
       </div>
     </div>
@@ -1235,7 +1144,7 @@ function HomeTab({
   sensorData: SensorData; mqttStatus: MqttStatus;
 }) {
   const hour = new Date().getHours();
-  const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const greeting = hour < 12 ? "Chào buổi sáng" : hour < 17 ? "Chào buổi chiều" : "Chào buổi tối";
   const roomDevices = devices.filter((d) => d.room === activeRoom);
 
   const tempVal = sensorData.temperature !== null ? `${sensorData.temperature}°C` : "—";
@@ -1249,7 +1158,7 @@ function HomeTab({
         <div className="flex items-center justify-between">
           <div>
             <p className="text-sm font-medium text-label-2">{greeting}</p>
-            <p className="mt-1 font-display text-2xl font-bold tracking-tight">Your home, {currentUser.name}</p>
+            <p className="mt-1 font-display text-2xl font-bold tracking-tight">Nhà của {currentUser.name}</p>
           </div>
           <div className="flex items-center gap-2">
             {/* MQTT status badge */}
@@ -1264,7 +1173,7 @@ function HomeTab({
                 : mqttStatus === "connecting" ? "bg-amber-400"
                 : "bg-slate-400"
               }`} />
-              {mqttStatus === "connected" ? "YoloHome" : mqttStatus === "connecting" ? "Connecting…" : "Offline"}
+              {mqttStatus === "connected" ? "YoloHome" : mqttStatus === "connecting" ? "Đang kết nối…" : mqttStatus === "error" ? "Lỗi kết nối" : "Ngoại tuyến"}
             </span>
             <div className="relative">
               <button type="button" onClick={onOpenNotifications}
@@ -1297,7 +1206,7 @@ function HomeTab({
                 {s.live && (
                   <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
                     <span aria-hidden="true" className="size-1.5 rounded-full bg-emerald-500" />
-                    Live
+                    Trực tiếp
                   </span>
                 )}
               </div>
@@ -1313,10 +1222,10 @@ function HomeTab({
             <span>
               <span className="flex items-center gap-2 text-sm font-semibold text-indigo-100">
                 <Icon name="spark" className="size-4" />
-                {sceneActive ? "Scene running" : "Suggested scene"}
+                {sceneActive ? "Đang chạy ngữ cảnh" : "Ngữ cảnh gợi ý"}
               </span>
-              <span className="mt-5 block font-display text-2xl font-bold">Easy morning</span>
-              <span className="mt-1 block text-sm text-indigo-100">Lights, climate and blinds</span>
+              <span className="mt-5 block font-display text-2xl font-bold">Buổi sáng nhẹ nhàng</span>
+              <span className="mt-1 block text-sm text-indigo-100">Đèn, điều hòa và rèm cửa</span>
             </span>
             <span className={`grid size-12 place-items-center rounded-full transition
               ${sceneActive ? "bg-[#ffffff] text-[#4f46e5]" : "bg-white/15 text-white"}`}>
@@ -1329,8 +1238,8 @@ function HomeTab({
       <section className="mt-7">
         <div className="flex items-end justify-between px-5">
           <div>
-            <p className="font-display text-xl font-bold tracking-tight">My spaces</p>
-            <p className="mt-1 text-sm text-label-2">{devices.length} devices connected</p>
+            <p className="font-display text-xl font-bold tracking-tight">Không gian của tôi</p>
+            <p className="mt-1 text-sm text-label-2">{devices.length} thiết bị</p>
           </div>
         </div>
         <div className="mt-4 flex gap-2 overflow-x-auto px-5 pb-1" style={{ scrollbarWidth: "none" }}>
@@ -1338,7 +1247,7 @@ function HomeTab({
             <button key={room} type="button" onClick={() => setActiveRoom(room)} aria-pressed={activeRoom === room}
               className={`min-h-11 shrink-0 rounded-full px-4 py-2 text-sm font-semibold transition
                 ${activeRoom === room ? "bg-ink text-on-ink" : "bg-card text-label-2 ring-1 ring-line hover:text-label"}`}>
-              {room}
+              {roomLabel(room)}
             </button>
           ))}
         </div>
@@ -1346,13 +1255,13 @@ function HomeTab({
 
       <section className="mt-5 grid grid-cols-2 gap-3 px-5">
         {roomDevices.length === 0 && (
-          <p className="col-span-2 py-8 text-center text-sm text-label-3">No devices in this room</p>
+          <p className="col-span-2 py-8 text-center text-sm text-label-3">Không có thiết bị nào trong phòng này</p>
         )}
         {roomDevices.map((device) => (
           <article key={device.id}
             className={`relative rounded-3xl border p-4 transition
               ${device.active ? "border-card bg-card shadow-sm" : "border-line bg-card-muted"}`}>
-            <button type="button" onClick={() => onOpenDetail(device)} aria-label={`${device.name}, details`}
+            <button type="button" onClick={() => onOpenDetail(device)} aria-label={`${device.name}, xem chi tiết`}
               className="absolute inset-0 rounded-3xl" />
             <div className="pointer-events-none relative flex items-start justify-between">
               <div className="relative">
@@ -1366,12 +1275,12 @@ function HomeTab({
                   ${device.online ? "bg-emerald-500" : "bg-track"}`} />
               </div>
               <span className="text-xs font-semibold text-label-2">
-                {device.id === "door" ? (device.active ? "Locked" : "Unlocked") : device.active ? "On" : "Off"}
+                {device.id === "door" ? (device.active ? "Đã khóa" : "Đã mở khóa") : device.active ? "Đang bật" : "Đang tắt"}
               </span>
             </div>
             <p className="pointer-events-none relative mt-4 font-bold">{device.name}</p>
             <p className="pointer-events-none relative mt-1 truncate text-xs font-medium text-label-2">
-              {device.online ? device.detail : "Offline"}
+              {device.online ? device.detail : "Ngoại tuyến"}
             </p>
           </article>
         ))}
@@ -1384,8 +1293,8 @@ function HomeTab({
               <Icon name="leaf" />
             </span>
             <div>
-              <p className="font-bold">Energy insight</p>
-              <p className="mt-1 text-sm leading-5 text-emerald-100">You used 12% less energy this week.</p>
+              <p className="font-bold">Thông tin năng lượng</p>
+              <p className="mt-1 text-sm leading-5 text-emerald-100">Tuần này bạn dùng ít hơn 12% năng lượng.</p>
             </div>
           </div>
           <Icon name="arrow" className="mt-2 size-4 shrink-0 text-emerald-300" />
@@ -1416,7 +1325,7 @@ function ScenesTab({
       supabase.from("scenes").update({ active: nextActive }).eq("id", id).then(({ error }) => {
         if (error) console.warn("scene update failed", error.message);
       });
-      addLog("Scene", `${scene.active ? "Deactivated" : "Activated"}: ${scene.name}`, userName);
+      addLog("Ngữ cảnh", `${scene.active ? "Đã tắt" : "Đã bật"}: ${scene.name}`, userName);
     }
   };
 
@@ -1466,7 +1375,7 @@ function ScenesTab({
                 }).then(({ error }) => {
                   if (error) console.warn("schedule insert failed", error.message);
                 });
-                addLog(s.deviceName, `Schedule added: ${s.time} · ${s.action}`, userName);
+                addLog(s.deviceName, `Đã thêm lịch: ${s.time} · ${s.action === "on" ? "bật" : "tắt"}`, userName);
               }}
               onClose={() => setShowScheduleModal(false)} />
           </div>
@@ -1474,8 +1383,8 @@ function ScenesTab({
       )}
 
       <div className="px-5 pt-7">
-        <p className="font-display text-xl font-bold tracking-tight">Scenes</p>
-        <p className="mt-1 text-sm text-label-2">Activate a scene to control multiple devices</p>
+        <p className="font-display text-xl font-bold tracking-tight">Ngữ cảnh</p>
+        <p className="mt-1 text-sm text-label-2">Kích hoạt ngữ cảnh để điều khiển nhiều thiết bị</p>
       </div>
 
       <section className="mt-5 grid grid-cols-2 gap-3 px-5">
@@ -1490,7 +1399,7 @@ function ScenesTab({
             <p className="font-bold text-sm">{scene.name}</p>
             <p className={`mt-0.5 text-xs ${scene.active ? "text-white/80" : "text-label-2"}`}>{scene.desc}</p>
             {scene.active && (
-              <span className="mt-2 inline-block rounded-full bg-white/20 px-2 py-0.5 text-xs font-semibold">Active</span>
+              <span className="mt-2 inline-block rounded-full bg-white/20 px-2 py-0.5 text-xs font-semibold">Đang bật</span>
             )}
           </button>
         ))}
@@ -1498,15 +1407,15 @@ function ScenesTab({
 
       <section className="mt-7 px-5">
         <div className="flex items-center justify-between mb-4">
-          <p className="font-bold">Schedules</p>
+          <p className="font-bold">Lịch</p>
           <button onClick={() => setShowScheduleModal(true)}
             className="flex items-center gap-1 min-h-11 rounded-full bg-ink px-3 py-1.5 text-xs font-semibold text-on-ink">
             <Icon name="plus" className="size-3.5" />
-            Add
+            Thêm
           </button>
         </div>
         {schedules.length === 0 && (
-          <p className="text-center py-6 text-sm text-label-3">No schedules yet</p>
+          <p className="text-center py-6 text-sm text-label-3">Chưa có lịch nào</p>
         )}
         <div className="space-y-3">
           {schedules.map((s) => (
@@ -1517,11 +1426,11 @@ function ScenesTab({
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-bold truncate">{s.deviceName}</p>
                 <p className="text-xs text-label-2">
-                  Turn {s.action} at {s.time} · {s.days.length === 7 ? "Every day" : s.days.join(", ")}
+                  {s.action === "on" ? "Bật" : "Tắt"} lúc {s.time} · {s.days.length === 7 ? "Hằng ngày" : s.days.map((day) => DAY_LABELS[day] ?? day).join(", ")}
                 </p>
               </div>
-              <Switch checked={s.enabled} onChange={() => toggleSchedule(s.id)} label={`Schedule for ${s.deviceName}`} />
-              <button onClick={() => deleteSchedule(s.id)} aria-label="Delete schedule"
+              <Switch checked={s.enabled} onChange={() => toggleSchedule(s.id)} label={`Lịch cho ${s.deviceName}`} />
+              <button onClick={() => deleteSchedule(s.id)} aria-label="Xóa lịch"
                 className="relative hit-44 grid size-7 place-items-center rounded-full text-label-2 hover:text-red-600">
                 <Icon name="trash" className="size-4" />
               </button>
@@ -1531,139 +1440,25 @@ function ScenesTab({
       </section>
 
       <section className="mt-7 px-5 pb-4">
-        <p className="mb-4 font-bold">Automation rules</p>
+        <p className="mb-4 font-bold">Quy tắc tự động hóa</p>
         <div className="space-y-3">
           {rules.map((r) => (
             <div key={r.id} className={`rounded-2xl p-4 ring-1 transition
               ${r.enabled ? "bg-card ring-line-subtle shadow-sm" : "bg-card-muted ring-line"}`}>
               <div className="flex items-start justify-between gap-3">
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-label-3">If</p>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-label-3">Nếu</p>
                   <p className="text-sm font-bold">{r.condition}</p>
-                  <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-label-3">Then</p>
+                  <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-label-3">Thì</p>
                   <p className="text-sm text-label">{r.action}</p>
                 </div>
-                <Switch checked={r.enabled} onChange={() => toggleRule(r.id)} label={`Rule: ${r.condition}`} />
+                <Switch checked={r.enabled} onChange={() => toggleRule(r.id)} label={`Quy tắc: ${r.condition}`} />
               </div>
             </div>
           ))}
         </div>
       </section>
     </>
-  );
-}
-
-// ─── Camera viewer ────────────────────────────────────────────────────────────
-
-const HEAT_SOURCES = [
-  { x: 0.28, y: 0.62, a: 9, r: 0.012 },
-  { x: 0.72, y: 0.4, a: 6, r: 0.02 },
-  { x: 0.5, y: 0.2, a: 3, r: 0.03 },
-];
-
-function heatAt(x: number, y: number, base: number, noise: number) {
-  const add = HEAT_SOURCES.reduce((sum, h) => sum + h.a * Math.exp(-((x - h.x) ** 2 + (y - h.y) ** 2) / h.r), 0);
-  return base + add + noise;
-}
-
-function CameraViewer({ onClose }: { onClose: () => void }) {
-  const [room, setRoom] = useState(ROOMS[0]);
-  const [thermal, setThermal] = useState(true);
-  const [point, setPoint] = useState({ x: 0.5, y: 0.5 });
-  const [noise, setNoise] = useState(0);
-  const [secs, setSecs] = useState(0);
-
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      setNoise((Math.random() - 0.5) * 0.6);
-      setSecs((n) => n + 1);
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  const base = 22 + ROOMS.indexOf(room) * 1.2;
-  const temp = heatAt(point.x, point.y, base, noise);
-  const grid = Array.from({ length: 25 }, (_, i) => heatAt(((i % 5) + 0.5) / 5, (Math.floor(i / 5) + 0.5) / 5, base, 0));
-  const min = Math.min(...grid), max = Math.max(...grid), avg = grid.reduce((a, b) => a + b, 0) / grid.length;
-  const warn = temp >= 32;
-  const clock = `${String(Math.floor(secs / 60)).padStart(2, "0")}:${String(secs % 60).padStart(2, "0")}`;
-
-  const pick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    setPoint({ x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) });
-  };
-
-  const blobs = HEAT_SOURCES.map((h, i) => (
-    <div key={i} className="absolute rounded-full blur-2xl"
-      style={{
-        left: `${h.x * 100}%`, top: `${h.y * 100}%`, width: `${30 + h.a * 4}%`, aspectRatio: "1",
-        transform: "translate(-50%,-50%)",
-        background: thermal ? "radial-gradient(circle, #fde047 0%, #f97316 45%, transparent 70%)" : "radial-gradient(circle, rgba(255,240,200,.5), transparent 70%)",
-      }} />
-  ));
-
-  return (
-    <div className="absolute inset-0 z-40 flex flex-col bg-slate-950 text-white">
-      <div className="flex items-center justify-between px-5 pt-6 pb-3">
-        <div className="flex items-center gap-2">
-          <span className="size-2 animate-pulse rounded-full bg-red-500" />
-          <p className="font-bold">Live camera</p>
-          <span className="text-xs text-slate-400">{clock}</span>
-        </div>
-        <button onClick={onClose} aria-label="Close camera" className="relative hit-44 grid size-8 place-items-center rounded-full bg-white/10">
-          <Icon name="close" className="size-4" />
-        </button>
-      </div>
-
-      <div className="px-5">
-        <div onClick={pick} role="img" aria-label="Camera feed. Tap to measure temperature at a point."
-          className={`relative aspect-[4/3] w-full cursor-crosshair overflow-hidden rounded-2xl ring-1 ring-white/10 ${thermal ? "bg-gradient-to-br from-indigo-950 via-purple-900 to-indigo-900" : "bg-gradient-to-br from-slate-800 via-slate-700 to-slate-900"}`}>
-          <div className="absolute inset-x-0 bottom-0 h-1/3 bg-black/25" />
-          {blobs}
-          <div className="absolute inset-0 opacity-20" style={{ backgroundImage: "repeating-linear-gradient(0deg, transparent 0 3px, rgba(255,255,255,.15) 3px 4px)" }} />
-          <div className="absolute -translate-x-1/2 -translate-y-1/2" style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }}>
-            <div className={`size-7 rounded-full border-2 ${warn ? "border-red-400" : "border-white"}`} />
-            <span className={`absolute left-8 top-0 whitespace-nowrap rounded-md px-1.5 py-0.5 text-xs font-bold ${warn ? "bg-red-500" : "bg-black/60"}`}>{temp.toFixed(1)}°C</span>
-          </div>
-          <span className="absolute left-3 top-3 rounded-md bg-black/50 px-2 py-0.5 text-xs font-semibold">{room}</span>
-          <span className="absolute right-3 top-3 rounded-md bg-black/50 px-2 py-0.5 text-xs font-semibold">{thermal ? "Thermal" : "Visual"}</span>
-        </div>
-      </div>
-
-      <div className="mt-4 grid grid-cols-3 gap-2 px-5">
-        {[["Min", min], ["Avg", avg], ["Max", max]].map(([l, v]) => (
-          <div key={l as string} className="rounded-2xl bg-white/5 p-3 text-center">
-            <p className="text-xs text-slate-400">{l as string}</p>
-            <p className="text-lg font-bold">{(v as number).toFixed(1)}°C</p>
-          </div>
-        ))}
-      </div>
-      {warn && (
-        <p className="mx-5 mt-3 flex items-center gap-2 rounded-xl bg-red-500/20 px-3 py-2 text-xs font-semibold text-red-300">
-          <Icon name="warning" className="size-4" /> High temperature at selected point
-        </p>
-      )}
-
-      <div className="mt-4 px-5">
-        <div className="flex gap-2">
-          {(["Thermal", "Visual"] as const).map((m) => (
-            <button key={m} onClick={() => setThermal(m === "Thermal")}
-              className={`flex-1 rounded-2xl py-2.5 text-sm font-semibold transition ${(m === "Thermal") === thermal ? "bg-indigo-600" : "bg-white/10 text-slate-300"}`}>
-              {m}
-            </button>
-          ))}
-        </div>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {ROOMS.map((r) => (
-            <button key={r} onClick={() => setRoom(r)}
-              className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${room === r ? "bg-white text-slate-900" : "bg-white/10 text-slate-300"}`}>
-              {r}
-            </button>
-          ))}
-        </div>
-        <p className="mt-3 text-xs text-slate-500">Simulated feed. Tap the image to measure any point.</p>
-      </div>
-    </div>
   );
 }
 
@@ -1692,7 +1487,7 @@ function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCancel }: {
           </button>
           <button type="button" autoFocus onClick={onCancel}
             className="min-h-11 rounded-2xl bg-slate-100 px-4 text-sm font-semibold text-slate-700">
-            Cancel
+            Hủy
           </button>
         </div>
       </div>
@@ -1703,10 +1498,9 @@ function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCancel }: {
 // ─── Devices tab ──────────────────────────────────────────────────────────────
 
 function DevicesTab({
-  devices, alerts, log, isAdmin, onToggle, onOpenDetail, onAddDevice, onDeleteDevice, onDismissAlert, onOpenCamera, onOpenLog,
+  devices, alerts, log, isAdmin, onToggle, onOpenDetail, onAddDevice, onDeleteDevice, onDismissAlert, onOpenLog,
 }: {
   onOpenLog: () => void;
-  onOpenCamera: () => void;
   devices: Device[]; alerts: Alert[]; log: LogEntry[]; isAdmin: boolean;
   onToggle: (id: string) => void; onOpenDetail: (d: Device) => void;
   onAddDevice: () => void; onDeleteDevice: (id: string) => void;
@@ -1720,30 +1514,20 @@ function DevicesTab({
       <div className="px-5 pt-7">
         <div className="flex items-center justify-between">
           <div>
-            <p className="font-display text-xl font-bold tracking-tight">Devices</p>
+            <p className="font-display text-xl font-bold tracking-tight">Thiết bị</p>
             <p className="mt-1 text-sm text-label-2">
-              {devices.filter((d) => d.online).length} of {devices.length} online
+              {devices.filter((d) => d.online).length}/{devices.length} thiết bị đang hoạt động
             </p>
           </div>
           {isAdmin && (
             <button onClick={onAddDevice}
               className="flex items-center gap-1.5 min-h-11 rounded-full bg-ink px-3 py-2 text-xs font-semibold text-on-ink">
               <Icon name="plus" className="size-3.5" />
-              Add
+              Thêm
             </button>
           )}
         </div>
       </div>
-
-      <button type="button" onClick={onOpenCamera}
-        className="mx-5 mt-5 flex w-[calc(100%-2.5rem)] items-center gap-3 rounded-2xl bg-slate-900 p-4 text-left text-white">
-        <span className="grid size-10 place-items-center rounded-xl bg-white/10"><Icon name="camera" className="size-5" /></span>
-        <span className="flex-1">
-          <span className="block text-sm font-bold">Live camera</span>
-          <span className="block text-xs text-slate-400">View feed and measure temperature</span>
-        </span>
-        <Icon name="arrow" className="size-4 text-slate-400" />
-      </button>
 
       {unread.length > 0 && (
         <section className="mt-5 space-y-2 px-5">
@@ -1755,12 +1539,12 @@ function DevicesTab({
               </span>
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-bold">
-                  <span className="sr-only">{a.level === "critical" ? "Critical: " : "Warning: "}</span>{a.title}
+                  <span className="sr-only">{a.level === "critical" ? "Nghiêm trọng: " : "Cảnh báo: "}</span>{a.title}
                 </p>
                 <p className="text-xs text-label-2">{a.detail}</p>
                 <p className="mt-1 text-xs text-label-3">{a.time}</p>
               </div>
-              <button type="button" onClick={() => onDismissAlert(a.id)} aria-label="Dismiss alert"
+              <button type="button" onClick={() => onDismissAlert(a.id)} aria-label="Đánh dấu cảnh báo đã đọc"
                 className="relative hit-44 grid size-8 shrink-0 place-items-center text-label-3 hover:text-label-2">
                 <Icon name="close" className="size-4" />
               </button>
@@ -1773,7 +1557,7 @@ function DevicesTab({
         {devices.map((device) => (
           <div key={device.id}
             className="relative flex items-center gap-3 rounded-2xl bg-card p-4 shadow-sm ring-1 ring-line-subtle transition active:bg-card-muted">
-            <button type="button" onClick={() => onOpenDetail(device)} aria-label={`${device.name}, details`}
+            <button type="button" onClick={() => onOpenDetail(device)} aria-label={`${device.name}, xem chi tiết`}
               className="absolute inset-0 rounded-2xl" />
             <div className="pointer-events-none relative">
               <span className={`grid size-10 place-items-center rounded-2xl ${device.color}`}>
@@ -1784,14 +1568,14 @@ function DevicesTab({
             </div>
             <div className="pointer-events-none relative min-w-0 flex-1">
               <p className="text-sm font-bold">{device.name}</p>
-              <p className="text-xs text-label-2">{device.room} · {device.online ? device.detail : "Offline"}</p>
+              <p className="text-xs text-label-2">{roomLabel(device.room)} · {device.online ? device.detail : "Ngoại tuyến"}</p>
             </div>
             <div className="relative">
               <Switch checked={device.active} onChange={() => onToggle(device.id)} label={device.name} />
             </div>
             {isAdmin && (
               <button type="button" onClick={() => setPendingDelete(device)}
-                aria-label={`Delete ${device.name}`}
+                aria-label={`Xóa ${device.name}`}
                 className="relative hit-44 grid size-8 place-items-center rounded-full text-label-2 transition hover:text-red-600">
                 <Icon name="trash" className="size-4" />
               </button>
@@ -1802,9 +1586,9 @@ function DevicesTab({
 
       <section className="mt-7 pb-4">
         <div className="mb-4 flex items-center justify-between px-5">
-          <p className="font-bold">Activity log</p>
+          <p className="font-bold">Nhật ký hoạt động</p>
           <button type="button" onClick={onOpenLog} className="flex items-center gap-1 text-xs font-semibold text-accent">
-            See all <Icon name="arrow" className="size-3.5" />
+            Xem tất cả <Icon name="arrow" className="size-3.5" />
           </button>
         </div>
         <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto px-5 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -1827,9 +1611,9 @@ function DevicesTab({
 
       {pendingDelete && (
         <ConfirmDialog
-          title={`Delete ${pendingDelete.name}?`}
-          message="This removes the device for everyone in the home. You can add it again later by scanning its code."
-          confirmLabel="Delete device"
+          title={`Xóa ${pendingDelete.name}?`}
+          message="Thiết bị sẽ bị xóa khỏi nhà của mọi người. Bạn có thể thêm lại sau bằng cách quét mã của thiết bị."
+          confirmLabel="Xóa thiết bị"
           onCancel={() => setPendingDelete(null)}
           onConfirm={() => { onDeleteDevice(pendingDelete.id); setPendingDelete(null); }} />
       )}
@@ -1837,7 +1621,7 @@ function DevicesTab({
   );
 }
 
-// Foxit-style pager: First, Previous, [page number input] / total, Next, Last.
+// Điều hướng trang: đầu, trước, [số trang] / tổng, sau, cuối.
 function PagerGlyph({ kind }: { kind: "first" | "prev" | "next" | "last" }) {
   const paths = {
     first: <><path d="M7 5v14" /><path d="M17 6l-6 6 6 6" /></>,
@@ -1870,17 +1654,17 @@ function LogPager({ current, pageCount, onChange }: { current: number; pageCount
   const atEnd = current >= pageCount;
 
   return (
-    <nav aria-label="Log pages" className="flex items-center justify-center gap-1 px-3 pb-[max(2rem,env(safe-area-inset-bottom))] pt-2 min-[360px]:gap-1.5">
-      <button type="button" onClick={() => onChange(1)} disabled={atStart} aria-label="First page" className={btn}>
+    <nav aria-label="Các trang nhật ký" className="flex items-center justify-center gap-1 px-3 pb-[max(2rem,env(safe-area-inset-bottom))] pt-2 min-[360px]:gap-1.5">
+      <button type="button" onClick={() => onChange(1)} disabled={atStart} aria-label="Trang đầu" className={btn}>
         <PagerGlyph kind="first" />
       </button>
-      <button type="button" onClick={() => onChange(current - 1)} disabled={atStart} aria-label="Previous page" className={btn}>
+      <button type="button" onClick={() => onChange(current - 1)} disabled={atStart} aria-label="Trang trước" className={btn}>
         <PagerGlyph kind="prev" />
       </button>
 
       <div className="flex items-center gap-1 px-0.5 text-sm font-semibold text-label-2 min-[360px]:gap-1.5 min-[360px]:px-1">
         <input type="text" inputMode="numeric" pattern="[0-9]*" value={draft}
-          aria-label={`Page number, ${pageCount} pages in total`}
+          aria-label={`Số trang, tổng cộng ${pageCount} trang`}
           onChange={(e) => setDraft(e.target.value.replace(/\D/g, "").slice(0, String(pageCount).length + 1))}
           onFocus={(e) => e.currentTarget.select()}
           onBlur={commit}
@@ -1889,10 +1673,10 @@ function LogPager({ current, pageCount, onChange }: { current: number; pageCount
         <span className="tabular-nums" aria-hidden="true">/ {pageCount}</span>
       </div>
 
-      <button type="button" onClick={() => onChange(current + 1)} disabled={atEnd} aria-label="Next page" className={btn}>
+      <button type="button" onClick={() => onChange(current + 1)} disabled={atEnd} aria-label="Trang sau" className={btn}>
         <PagerGlyph kind="next" />
       </button>
-      <button type="button" onClick={() => onChange(pageCount)} disabled={atEnd} aria-label="Last page" className={btn}>
+      <button type="button" onClick={() => onChange(pageCount)} disabled={atEnd} aria-label="Trang cuối" className={btn}>
         <PagerGlyph kind="last" />
       </button>
     </nav>
@@ -1904,10 +1688,10 @@ function LogPager({ current, pageCount, onChange }: { current: number; pageCount
 const LOG_PAGE_SIZE = 3;
 
 function ActivityLogPage({ log, onClose }: { log: LogEntry[]; onClose: () => void }) {
-  const users = ["All", ...Array.from(new Set(log.map((l) => l.user)))];
-  const [filter, setFilter] = useState("All");
+  const users = ["Tất cả", ...Array.from(new Set(log.map((l) => l.user)))];
+  const [filter, setFilter] = useState("Tất cả");
   const [page, setPage] = useState(1);
-  const filtered = filter === "All" ? log : log.filter((l) => l.user === filter);
+  const filtered = filter === "Tất cả" ? log : log.filter((l) => l.user === filter);
   const pageCount = Math.max(1, Math.ceil(filtered.length / LOG_PAGE_SIZE));
   const current = Math.min(page, pageCount);
   const rows = filtered.slice((current - 1) * LOG_PAGE_SIZE, current * LOG_PAGE_SIZE);
@@ -1915,12 +1699,12 @@ function ActivityLogPage({ log, onClose }: { log: LogEntry[]; onClose: () => voi
   return (
     <div className="absolute inset-0 z-40 flex flex-col bg-canvas">
       <div className="flex items-center gap-3 px-5 pt-6 pb-3">
-        <button onClick={onClose} aria-label="Back" className="relative hit-44 grid size-9 place-items-center rounded-full bg-card shadow-sm ring-1 ring-line">
+        <button onClick={onClose} aria-label="Quay lại" className="relative hit-44 grid size-9 place-items-center rounded-full bg-card shadow-sm ring-1 ring-line">
           <Icon name="arrow" className="size-4 rotate-180" />
         </button>
         <div>
-          <p className="text-lg font-bold tracking-tight">Activity log</p>
-          <p className="text-xs text-label-2">{filtered.length} events · page {current} of {pageCount}</p>
+          <p className="text-lg font-bold tracking-tight">Nhật ký hoạt động</p>
+          <p className="text-xs text-label-2">{filtered.length} sự kiện · trang {current}/{pageCount}</p>
         </div>
       </div>
       <div className="flex gap-2 overflow-x-auto px-5 pb-3 [scrollbar-width:none]">
@@ -1947,7 +1731,7 @@ function ActivityLogPage({ log, onClose }: { log: LogEntry[]; onClose: () => voi
             </div>
           </div>
         ))}
-        {rows.length === 0 && <p className="pt-10 text-center text-sm text-label-3">No activity yet.</p>}
+        {rows.length === 0 && <p className="pt-10 text-center text-sm text-label-3">Chưa có hoạt động nào.</p>}
       </div>
       <LogPager current={current} pageCount={pageCount} onChange={setPage} />
     </div>
@@ -2011,15 +1795,15 @@ function SettingsTab({
       {showAddMember && (
         <div className="absolute inset-x-0 bottom-0 z-40 rounded-t-3xl bg-card pb-8 shadow-2xl">
           <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-line-subtle">
-            <p className="font-bold">Add member</p>
-            <button type="button" onClick={() => setShowAddMember(false)} aria-label="Close"
+            <p className="font-bold">Thêm thành viên</p>
+            <button type="button" onClick={() => setShowAddMember(false)} aria-label="Đóng"
               className="relative hit-44 grid size-8 place-items-center rounded-full bg-fill text-label-2">
               <Icon name="close" className="size-4" />
             </button>
           </div>
           <div className="space-y-4 px-6 pt-5">
-            {[{ label: "Name", value: newName, setter: setNewName, placeholder: "Mai Nguyen" },
-              { label: "Username", value: newUsername, setter: setNewUsername, placeholder: "mai" }].map((f) => (
+            {[{ label: "Họ và tên", value: newName, setter: setNewName, placeholder: "Mai Nguyen" },
+              { label: "Tên đăng nhập", value: newUsername, setter: setNewUsername, placeholder: "mai" }].map((f) => (
               <div key={f.label}>
                 <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-label-2">{f.label}</label>
                 <input value={f.value} onChange={(e) => f.setter(e.target.value)} placeholder={f.placeholder}
@@ -2027,7 +1811,7 @@ function SettingsTab({
               </div>
             ))}
             <div>
-              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-label-2">Device access</p>
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-label-2">Quyền truy cập thiết bị</p>
               <div className="space-y-2">
                 {devices.map((d) => (
                   <label key={d.id} className="flex items-center gap-3 cursor-pointer">
@@ -2041,14 +1825,14 @@ function SettingsTab({
             </div>
             <button onClick={addMember} disabled={!newName || !newUsername}
               className="w-full rounded-2xl bg-ink py-3 text-sm font-semibold text-on-ink disabled:opacity-40">
-              Add member
+              Thêm thành viên
             </button>
           </div>
         </div>
       )}
 
       <div className="px-5 pt-7">
-        <p className="font-display text-xl font-bold tracking-tight">Settings</p>
+        <p className="font-display text-xl font-bold tracking-tight">Cài đặt</p>
       </div>
 
       <section className="mx-5 mt-5 rounded-3xl bg-indigo-600 p-5 text-white">
@@ -2060,7 +1844,7 @@ function SettingsTab({
             <p className="font-bold text-lg">{currentUser.name}</p>
             <p className="text-sm text-indigo-200">@{currentUser.username}</p>
             <span className="mt-1 inline-block rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-semibold capitalize">
-              {currentUser.role}
+              {currentUser.role === "admin" ? "Quản trị viên" : "Thành viên"}
             </span>
           </div>
         </div>
@@ -2072,16 +1856,16 @@ function SettingsTab({
             <div>
               <div className="flex items-center gap-2">
                 <Icon name="users" className="size-5 text-label-2" />
-                <p className="font-bold">Manage Members</p>
+                <p className="font-bold">Quản lý thành viên</p>
               </div>
               <p className="mt-1 text-xs text-label-2">
-                {members.length} {members.length === 1 ? "member" : "members"} · Device-level access
+                {members.length} thành viên · Quyền theo từng thiết bị
               </p>
             </div>
             <button onClick={() => setShowAddMember(true)}
               className="flex items-center gap-1.5 min-h-11 rounded-full bg-ink px-3 py-1.5 text-xs font-semibold text-on-ink">
               <Icon name="userPlus" className="size-3.5" />
-              Add
+              Thêm
             </button>
           </div>
 
@@ -2091,8 +1875,8 @@ function SettingsTab({
                 <span className="mx-auto mb-2 grid size-10 place-items-center rounded-full bg-fill text-label-3">
                   <Icon name="users" className="size-5" />
                 </span>
-                <p className="text-sm font-semibold text-label">No members yet</p>
-                <p className="mt-1 text-xs text-label-2">Add a member and choose the devices they can control.</p>
+                <p className="text-sm font-semibold text-label">Chưa có thành viên</p>
+                <p className="mt-1 text-xs text-label-2">Thêm thành viên và chọn thiết bị họ được phép điều khiển.</p>
               </div>
             )}
             {members.map((member) => (
@@ -2107,15 +1891,15 @@ function SettingsTab({
                       <p className="text-xs text-label-2">@{member.username}</p>
                     </div>
                   </div>
-                  <button onClick={() => removeMember(member.id)} aria-label={`Remove ${member.name}`}
+                  <button onClick={() => removeMember(member.id)} aria-label={`Xóa ${member.name} khỏi danh sách`}
                     className="relative hit-44 grid size-8 place-items-center rounded-full bg-red-50 text-red-500 transition hover:bg-red-100">
                     <Icon name="trash" className="size-4" />
                   </button>
                 </div>
                 <div className="mt-3 border-t border-line-subtle pt-3">
                   <div className="mb-2 flex items-center justify-between">
-                    <p className="text-xs font-semibold text-label-2">Device access</p>
-                    <p className="text-xs text-label-3">{member.access.length}/{devices.length} enabled</p>
+                    <p className="text-xs font-semibold text-label-2">Quyền truy cập thiết bị</p>
+                    <p className="text-xs text-label-3">{member.access.length}/{devices.length} thiết bị được cấp quyền</p>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {devices.map((d) => (
@@ -2137,7 +1921,7 @@ function SettingsTab({
       <section className="mt-6 px-5">
         <div className="flex items-center gap-2 mb-4">
           <Icon name="shield" className="size-5 text-label-2" />
-          <p className="font-bold">Security</p>
+          <p className="font-bold">Bảo mật</p>
         </div>
         <div className="rounded-2xl bg-card p-4 shadow-sm ring-1 ring-line-subtle">
           <div className="flex items-center justify-between">
@@ -2146,11 +1930,11 @@ function SettingsTab({
                 <Icon name="fingerprint" className="size-5" />
               </span>
               <div>
-                <p className="text-sm font-bold">Biometric login</p>
-                <p className="text-xs text-label-2">Fingerprint / Face ID</p>
+                <p className="text-sm font-bold">Đăng nhập sinh trắc học</p>
+                <p className="text-xs text-label-2">Vân tay / Face ID</p>
               </div>
             </div>
-            <Switch checked={bioEnabled} onChange={() => setBioEnabled(!bioEnabled)} label="Biometric login" />
+            <Switch checked={bioEnabled} onChange={() => setBioEnabled(!bioEnabled)} label="Đăng nhập sinh trắc học" />
           </div>
         </div>
       </section>
@@ -2158,7 +1942,7 @@ function SettingsTab({
       <section className="mt-6 px-5 pb-6">
         <button onClick={onLogout}
           className="flex w-full items-center justify-center gap-2 rounded-2xl bg-red-50 py-3.5 text-sm font-semibold text-red-600 ring-1 ring-red-200 transition active:scale-95">
-          Sign Out
+          Đăng xuất
         </button>
       </section>
     </>
@@ -2178,7 +1962,6 @@ export default function App() {
   const [activeRoom, setActiveRoom] = useState("Living room");
   const [sceneActive, setSceneActive] = useState(false);
   const [detailDevice, setDetailDevice] = useState<Device | null>(null);
-  const [showCamera, setShowCamera] = useState(false);
   const [showLog, setShowLog] = useState(false);
 
   const [schedules, setSchedules] = useState<Schedule[]>(INIT_SCHEDULES);
@@ -2265,14 +2048,14 @@ export default function App() {
     if (nt.error) console.warn("Could not load notifications (did you run supabase/notifications.sql?)", nt.error.message);
     else setNotifications((nt.data as NotificationRow[]).map(rowToNotification));
     if (dev.error) console.warn("Could not load devices (did you run supabase/schema.sql?)", dev.error.message);
-    else setDevices((dev.data as DeviceRow[]).map(rowToDevice) as Device[]);
+    else setDevices((dev.data as DeviceRow[]).map((row) => localizeDefaultDevice(rowToDevice(row) as Device)));
     if (lg.error) console.warn("Could not load activity log", lg.error.message);
     else setLog((lg.data as LogRow[]).map(rowToLog));
     if (!schedulesResult.error && schedulesResult.data && schedulesResult.data.length > 0) {
       setSchedules(schedulesResult.data.map((row) => ({
         id: row.id,
         deviceId: row.device_id,
-        deviceName: row.device_name,
+        deviceName: DEFAULT_DEVICE_NAMES[row.device_id]?.[row.device_name] ?? row.device_name,
         action: row.action as "on" | "off",
         time: row.time,
         days: row.days as string[],
@@ -2282,8 +2065,8 @@ export default function App() {
     if (!scenesResult.error && scenesResult.data && scenesResult.data.length > 0) {
       setScenes(scenesResult.data.map((row) => ({
         id: row.id,
-        name: row.name,
-        desc: row.description,
+        name: DEFAULT_SCENE_NAMES[row.name] ?? row.name,
+        desc: DEFAULT_SCENE_DESCRIPTIONS[row.description] ?? row.description,
         icon: row.icon as IconName,
         color: row.color,
         active: row.active,
@@ -2292,8 +2075,12 @@ export default function App() {
     if (!rulesResult.error && rulesResult.data && rulesResult.data.length > 0) {
       setRules(rulesResult.data.map((row) => ({
         id: row.id,
-        condition: row.condition,
-        action: row.action,
+        condition: row.condition.includes("Temperature") || row.condition.startsWith("Light level") || row.condition.startsWith("Motion detected")
+          ? DEFAULT_RULES[row.id]?.condition ?? row.condition
+          : row.condition,
+        action: row.action.startsWith("Turn on") || row.action.startsWith("Alert +")
+          ? DEFAULT_RULES[row.id]?.action ?? row.action
+          : row.action,
         enabled: row.enabled,
       })));
     }
@@ -2312,8 +2099,8 @@ export default function App() {
       setAlerts(alertsResult.data.map((row) => ({
         id: row.id,
         level: row.level as "warning" | "critical",
-        title: row.title,
-        detail: row.detail,
+        title: DEFAULT_ALERT_TEXT[row.title] ?? row.title,
+        detail: DEFAULT_ALERT_TEXT[row.detail] ?? row.detail,
         time: row.time,
         read: row.read,
       })));
@@ -2346,7 +2133,7 @@ export default function App() {
           const id = (payload.old as { id: string }).id;
           setDevices((prev) => prev.filter((d) => d.id !== id));
         } else {
-          const d = rowToDevice(payload.new as DeviceRow) as Device;
+          const d = localizeDefaultDevice(rowToDevice(payload.new as DeviceRow) as Device);
           setDevices((prev) => prev.some((x) => x.id === d.id) ? prev.map((x) => x.id === d.id ? d : x) : [...prev, d]);
         }
       })
@@ -2389,7 +2176,7 @@ export default function App() {
       if (cancelled) return;
       const meta = sessionUser.user_metadata as { name?: string; username?: string };
       setCurrentUser(profile ?? {
-        username: meta.username ?? "user", name: meta.name ?? meta.username ?? "User", role: "member",
+        username: meta.username ?? "user", name: meta.name ?? meta.username ?? "Người dùng", role: "member",
       });
       setView("main");
       await loadData();
@@ -2421,7 +2208,7 @@ export default function App() {
     const d = devices.find((dev) => dev.id === id);
     if (!d) return;
     const next = !d.active;
-    const user = currentUser?.name ?? "System";
+    const user = currentUser?.name ?? "Hệ thống";
 
     // Door: unlocking = servo open (V14), requires biometric like the detail screen
     if (id === "door" && !next) {
@@ -2429,7 +2216,7 @@ export default function App() {
         const sent = openDoorAndRelock();
         if (!sent) {
           addLog("Cửa trước", "Mở cửa: MQTT chưa kết nối, lệnh chưa gửi", user);
-          setNotice("Can’t reach YoloHome, so the door was not opened. Check the connection and try again.");
+          setNotice("Không thể kết nối với YoloHome nên cửa chưa được mở. Hãy kiểm tra kết nối rồi thử lại.");
           return;
         }
         setNotice(null);
@@ -2445,12 +2232,12 @@ export default function App() {
 
     if (!sent) {
       // Don't show a state the device never reached.
-      addLog(d.name, `${next ? "Turn on" : "Turn off"} not sent (MQTT offline, lệnh chưa gửi)`, user);
-      setNotice(`Can’t reach YoloHome, so ${d.name} was not turned ${next ? "on" : "off"}. Check the connection and try again.`);
+      addLog(d.name, `Chưa gửi lệnh ${next ? "bật" : "tắt"} (MQTT ngoại tuyến)`, user);
+      setNotice(`Không thể kết nối với YoloHome nên chưa thể ${next ? "bật" : "tắt"} ${d.name}. Hãy kiểm tra kết nối rồi thử lại.`);
       return;
     }
     setNotice(null);
-    addLog(d.name, next ? "Turned on" : "Turned off", user);
+    addLog(d.name, next ? "Đã bật" : "Đã tắt", user);
     updateDevice(id, { active: next });
   };
 
@@ -2475,12 +2262,12 @@ export default function App() {
 
   const simulateSensorMotion = (sensor: Device) => {
     const now = new Date();
-    const time = now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
+    const time = now.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", hour12: false });
     const alert: Alert = {
       id: `a${Date.now()}-${alertSeq.current++}`,
       level: "warning",
-      title: "Motion detected",
-      detail: `${sensor.name} in ${sensor.room}`,
+      title: "Phát hiện chuyển động",
+      detail: `${sensor.name} tại ${roomLabel(sensor.room)}`,
       time,
       read: false,
     };
@@ -2495,18 +2282,18 @@ export default function App() {
     }).then(({ error }) => {
       if (error) console.warn("alert insert failed", error.message);
     });
-    addLog(sensor.name, "Motion detected (simulated)", "Sensor");
-    updateDevice(sensor.id, { active: true, online: true, detail: "Motion detected · Just now" });
+    addLog(sensor.name, "Phát hiện chuyển động (mô phỏng)", "Cảm biến");
+    updateDevice(sensor.id, { active: true, online: true, detail: "Phát hiện chuyển động · Vừa xong" });
 
     const motionRule = rules.find((rule) => rule.id === "r3" && rule.enabled);
     if (motionRule && now.getHours() >= 22) {
-      updateDevice("door", { active: true, detail: "Locked by automation · Just now" });
-      addLog("Automation", motionRule.action, "System");
+      updateDevice("door", { active: true, detail: "Đã khóa tự động · Vừa xong" });
+      addLog("Tự động hóa", motionRule.action, "Hệ thống");
     }
   };
 
   const applySensorReadings = (sensor: Device, temperature: number, lightLevel: number) => {
-    addLog(sensor.name, `Reading: ${temperature}°C · ${lightLevel} lux`, "Sensor");
+    addLog(sensor.name, `Số đo: ${temperature}°C · ${lightLevel} lux`, "Cảm biến");
 
     const temperatureRule = rules.find((rule) => rule.id === "r1" && rule.enabled);
     if (temperatureRule && temperature > 28) {
@@ -2515,9 +2302,9 @@ export default function App() {
         online: true,
         temperature: 22,
         mode: "cool",
-        detail: "22° · Cooling",
+        detail: "22° · Làm mát",
       });
-      addLog("Automation", temperatureRule.action, "System");
+      addLog("Tự động hóa", temperatureRule.action, "Hệ thống");
     }
 
     const lightRule = rules.find((rule) => rule.id === "r2" && rule.enabled);
@@ -2526,15 +2313,15 @@ export default function App() {
         active: true,
         online: true,
         brightness: 60,
-        detail: "4 bulbs · 60%",
+        detail: "4 bóng đèn · 60%",
       });
-      addLog("Automation", lightRule.action, "System");
+      addLog("Tự động hóa", lightRule.action, "Hệ thống");
     }
   };
 
   const deleteDevice = (id: string) => {
     const d = devices.find((dev) => dev.id === id);
-    if (d) addLog(d.name, "Device removed", currentUser?.name ?? "System");
+    if (d) addLog(d.name, "Đã xóa thiết bị", currentUser?.name ?? "Hệ thống");
     setDevices((prev) => prev.filter((d) => d.id !== id));
     supabase.from("devices").delete().eq("id", id).then(({ error }) => {
       if (error) { console.warn("device delete failed", error.message); loadData(); }
@@ -2590,17 +2377,16 @@ export default function App() {
       else if (detailDevice) setDetailDevice(null);
       else if (showAddDevice) setShowAddDevice(false);
       else if (showLog) setShowLog(false);
-      else if (showCamera) setShowCamera(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [notifOpen, notifications, bioAction, detailDevice, showAddDevice, showLog, showCamera]);
+  }, [notifOpen, notifications, bioAction, detailDevice, showAddDevice, showLog]);
 
   const navItems = [
-    { label: "Home" as const, icon: "home" as IconName },
-    { label: "Scenes" as const, icon: "moon" as IconName },
-    { label: "Devices" as const, icon: "wifi" as IconName },
-    { label: "Settings" as const, icon: "settings" as IconName },
+    { label: "Home" as const, title: "Trang chủ", icon: "home" as IconName },
+    { label: "Scenes" as const, title: "Ngữ cảnh", icon: "moon" as IconName },
+    { label: "Devices" as const, title: "Thiết bị", icon: "wifi" as IconName },
+    { label: "Settings" as const, title: "Cài đặt", icon: "settings" as IconName },
   ].filter((item) => item.label !== "Scenes" || currentUser?.role === "admin");
 
   return (
@@ -2610,23 +2396,23 @@ export default function App() {
         {bioAction && (
           <BiometricModal label={bioAction.label}
             onSuccess={(owner) => {
-              if (bioAction.logDevice && currentUser) addLog(bioAction.logDevice, `Vân tay hợp lệ: ${owner.name} (${owner.role})`, currentUser.name);
+              if (bioAction.logDevice && currentUser) addLog(bioAction.logDevice, `Vân tay hợp lệ: ${owner.name} (${owner.role === "admin" ? "quản trị viên" : "thành viên"})`, currentUser.name);
               bioAction.cb();
               setBioAction(null);
             }}
             onFailure={(reason) => {
-              if (bioAction.logDevice && currentUser) addLog(bioAction.logDevice, `Mở cửa: vân tay thất bại (${reason})`, currentUser.name);
+              if (bioAction.logDevice && currentUser) addLog(bioAction.logDevice, `Mở cửa: xác thực vân tay thất bại (${reason})`, currentUser.name);
             }}
             onClose={() => setBioAction(null)} />
         )}
 
         {!authReady && (
-          <div className="grid h-full place-items-center text-sm font-semibold text-label-3">Loading…</div>
+          <div className="grid h-full place-items-center text-sm font-semibold text-label-3">Đang tải…</div>
         )}
 
         {authReady && view === "login" && (
           <LoginScreen onLogin={signIn} onRegister={() => setView("register")}
-            onBiometric={() => openBiometric("Sign in with fingerprint", () => { signIn("alex", "1234"); })} />
+            onBiometric={() => openBiometric("Đăng nhập bằng vân tay", () => { signIn("alex", "1234"); })} />
         )}
 
         {authReady && view === "register" && (
@@ -2652,7 +2438,7 @@ export default function App() {
               {activeNav === "Devices" && (
                 <DevicesTab devices={availableDevices} alerts={alerts} log={log}
                   isAdmin={currentUser.role === "admin"}
-                  onToggle={toggleDevice} onOpenDetail={setDetailDevice} onOpenCamera={() => setShowCamera(true)} onOpenLog={() => setShowLog(true)}
+                  onToggle={toggleDevice} onOpenDetail={setDetailDevice} onOpenLog={() => setShowLog(true)}
                   onAddDevice={() => setShowAddDevice(true)}
                   onDeleteDevice={deleteDevice} onDismissAlert={dismissAlert} />
               )}
@@ -2669,7 +2455,7 @@ export default function App() {
 
             {detailDevice && canControlDevice(detailDevice.id) && (
               <div className="absolute inset-0 z-30 bg-black/20" onClick={() => setDetailDevice(null)}>
-                <div role="dialog" aria-modal="true" aria-label={`${detailDevice.name} details`} onClick={(e) => e.stopPropagation()}>
+                <div role="dialog" aria-modal="true" aria-label={`${detailDevice.name} - chi tiết`} onClick={(e) => e.stopPropagation()}>
                   <DeviceDetailModal device={detailDevice} onClose={() => setDetailDevice(null)}
                     onUpdate={updateDevice}
                     onBiometric={(label, action) => {
@@ -2702,16 +2488,13 @@ export default function App() {
             )}
 
             {showLog && <ActivityLogPage log={log} onClose={() => setShowLog(false)} />}
-            {showCamera && <CameraViewer onClose={() => setShowCamera(false)} />}
-
             {showAddDevice && (
               <div className="absolute inset-0 z-30 bg-black/20" onClick={() => setShowAddDevice(false)}>
-                <div role="dialog" aria-modal="true" aria-label="Add device" onClick={(e) => e.stopPropagation()}>
+                <div role="dialog" aria-modal="true" aria-label="Thêm thiết bị" onClick={(e) => e.stopPropagation()}>
                   <AddDeviceModal
-                    existingSerials={devices.flatMap((d) => (d.serial ? [d.serial] : []))}
                     onSave={(d) => {
                       addDevice(d);
-                      addLog(d.name, "Device added", currentUser.name);
+                      addLog(d.name, "Đã thêm thiết bị", currentUser.name);
                     }}
                     onClose={() => setShowAddDevice(false)} />
                 </div>
@@ -2723,14 +2506,14 @@ export default function App() {
                 className="absolute inset-x-4 bottom-[calc(max(1rem,env(safe-area-inset-bottom))+5.25rem)] z-20 flex items-start gap-3 rounded-2xl bg-card p-4 text-sm shadow-lg ring-1 ring-amber-200">
                 <Icon name="warning" className="mt-0.5 size-5 shrink-0 text-amber-700" />
                 <p className="flex-1 font-medium">{notice}</p>
-                <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss"
+                <button type="button" onClick={() => setNotice(null)} aria-label="Đóng thông báo"
                   className="relative hit-44 grid size-8 shrink-0 place-items-center rounded-full bg-fill text-label-2">
                   <Icon name="close" className="size-4" />
                 </button>
               </div>
             )}
 
-            <nav aria-label="Primary navigation"
+            <nav aria-label="Điều hướng chính"
               className="absolute inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] flex items-center justify-around rounded-3xl bg-card/95 px-3 py-2 shadow-xl shadow-black/10 ring-1 ring-line backdrop-blur">
               {navItems.map((item) => (
                 <button key={item.label} type="button" onClick={() => { setActiveNav(item.label); setNotice(null); }}
@@ -2738,7 +2521,7 @@ export default function App() {
                   className={`flex min-h-12 min-w-16 flex-col items-center justify-center gap-1 rounded-2xl px-2 text-xs font-semibold transition
                     ${activeNav === item.label ? "bg-fill text-accent" : "text-label-2 hover:text-label"}`}>
                   <Icon name={item.icon} className="size-5" />
-                  {item.label}
+                  {item.title}
                 </button>
               ))}
             </nav>

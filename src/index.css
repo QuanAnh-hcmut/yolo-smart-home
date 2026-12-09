@@ -127,9 +127,6 @@
 .room-scroll { scrollbar-width: none; }
 .room-scroll::-webkit-scrollbar { display: none; }
 
-@keyframes qr-scan { 0% { top: 16px; } 100% { top: calc(100% - 18px); } }
-.qr-scan-line { animation: qr-scan 1.1s ease-in-out infinite alternate; }
-
 /* ─── Dark appearance for data-driven tints ───────────────────────────────────
    Device colors come from the database as Tailwind classes (bg-amber-100 text-amber-700 ...),
    so they are remapped here rather than in the markup. */
@@ -176,6 +173,5 @@
     scroll-behavior: auto !important;
   }
   .animate-pulse { animation: none !important; }
-  .qr-scan-line { animation: none !important; top: 50%; }
   .active\:scale-95:active { scale: none !important; transform: none !important; }
 }

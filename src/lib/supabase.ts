@@ -17,7 +17,7 @@ export async function signIn(username: string, password: string): Promise<string
     email: usernameToEmail(username),
     password: pinToPassword(password),
   });
-  return error ? "Incorrect username or password." : null;
+  return error ? "Tên đăng nhập hoặc mật khẩu không chính xác." : null;
 }
 
 export async function signUp(name: string, username: string, password: string): Promise<string | null> {
@@ -27,7 +27,7 @@ export async function signUp(name: string, username: string, password: string): 
     options: { data: { name, username: username.trim().toLowerCase() } },
   });
   if (error) return error.message;
-  if (!data.session) return "Email confirmation is enabled in Supabase. Turn it off in Authentication → Providers → Email.";
+  if (!data.session) return "Supabase đang bật xác nhận email. Hãy tắt tùy chọn này tại Authentication → Providers → Email.";
   return null;
 }
 
@@ -74,16 +74,60 @@ export function deviceToRow(d: Record<string, unknown>) {
 
 export function formatLogTime(iso: string) {
   const d = new Date(iso);
-  const hm = d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
+  const hm = d.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", hour12: false });
   const today = new Date();
   if (d.toDateString() === today.toDateString()) return hm;
   const yesterday = new Date(today.getTime() - 86400000);
-  if (d.toDateString() === yesterday.toDateString()) return `Yesterday ${hm}`;
-  return `${d.getDate()}/${d.getMonth() + 1} ${hm}`;
+  if (d.toDateString() === yesterday.toDateString()) return `Hôm qua ${hm}`;
+  return `${d.toLocaleDateString("vi-VN")} ${hm}`;
+}
+
+const LEGACY_LOG_ACTIONS: Record<string, string> = {
+  "Turned on": "Đã bật",
+  "Turned off": "Đã tắt",
+  "Turned on (schedule)": "Đã bật (theo lịch)",
+  "Turned off (schedule)": "Đã tắt (theo lịch)",
+  Locked: "Đã khóa",
+  "Unlocked (biometric)": "Đã mở khóa (sinh trắc học)",
+  "Motion detected (simulated)": "Phát hiện chuyển động (mô phỏng)",
+  "Device added": "Đã thêm thiết bị",
+  "Device removed": "Đã xóa thiết bị",
+};
+
+const LEGACY_LOG_DEVICES: Record<string, string> = {
+  "Main lights": "Đèn chính",
+  Climate: "Điều hòa",
+  "Front door": "Cửa trước",
+  "Kitchen light": "Đèn bếp",
+  "Bedroom light": "Đèn phòng ngủ",
+  Automation: "Tự động hóa",
+  Sensor: "Cảm biến",
+};
+
+function localizeLogAction(action: string) {
+  if (LEGACY_LOG_ACTIONS[action]) return LEGACY_LOG_ACTIONS[action];
+  const setTemperature = action.match(/^Set to (\d+)°C · (.+)$/);
+  if (setTemperature) {
+    const mode: Record<string, string> = { heat: "Sưởi ấm", Heating: "Sưởi ấm", cool: "Làm mát", Cooling: "Làm mát", fan: "Quạt", auto: "Tự động" };
+    return `Đặt ${setTemperature[1]}°C · ${mode[setTemperature[2]] ?? setTemperature[2]}`;
+  }
+  const brightness = action.match(/^Brightness → (.+)$/);
+  if (brightness) return `Độ sáng → ${brightness[1]}`;
+  const fan = action.match(/^Fan (OFF|\d+%) \| (MQTT .+)$/);
+  if (fan) return `Quạt ${fan[1] === "OFF" ? "TẮT" : fan[1]} | ${fan[2]}`;
+  const led = action.match(/^LED color → (.+)$/);
+  if (led) return `Màu đèn LED → ${led[1]}`;
+  const reading = action.match(/^Reading: (.+)$/);
+  if (reading) return `Số đo: ${reading[1]}`;
+  return action;
 }
 
 export const rowToLog = (r: LogRow) => ({
-  id: r.id, time: formatLogTime(r.created_at), device: r.device, action: r.action, user: r.user_name,
+  id: r.id,
+  time: formatLogTime(r.created_at),
+  device: LEGACY_LOG_DEVICES[r.device] ?? r.device,
+  action: localizeLogAction(r.action),
+  user: LEGACY_LOG_DEVICES[r.user_name] ?? r.user_name,
 });
 
 // ─── Notifications ────────────────────────────────────────────────────────────

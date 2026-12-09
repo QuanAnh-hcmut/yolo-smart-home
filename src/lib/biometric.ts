@@ -60,16 +60,16 @@ export async function verifyFingerprint(
   const sample = readScanner();
   if (!sample) return { ok: false, reason: "no_sensor" };
 
-  onStep?.("Loading registered fingerprints…");
+  onStep?.("Đang tải danh sách vân tay đã đăng ký…");
   const list = await call(FINGERPRINTS_ENDPOINT, { method: "GET" }, signal);
   if (list.kind !== "response") return { ok: false, reason: list.kind };
   if (list.status !== 200) return { ok: false, reason: "server" };
   const templates = (list.body.templates ?? []) as EnrolledFingerprint[];
 
-  onStep?.("Comparing…");
+  onStep?.("Đang đối chiếu…");
   const match = templates.find((t) => t.id === sample);
 
-  onStep?.("Confirming with the server…");
+  onStep?.("Đang xác nhận với máy chủ…");
   const sent = await call(ATTEMPTS_ENDPOINT, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
