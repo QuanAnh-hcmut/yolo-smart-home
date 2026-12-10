@@ -8,8 +8,8 @@
 :root {
   color-scheme: light;
 
-  --c-backdrop: #e7e5e4;      /* area around the app on large screens */
-  --c-base: #fafaf9;          /* overall view */
+  --c-backdrop: #ffffff;      /* area around the app on large screens */
+  --c-base: #ffffff;          /* overall view */
   --c-card: #ffffff;          /* grouped content, sheets (elevated) */
   --c-card-muted: #f5f5f4;    /* inactive or recessed content */
   --c-fill: #f1f5f9;          /* chips, icon wells */

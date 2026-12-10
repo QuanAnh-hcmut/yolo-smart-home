@@ -7,11 +7,10 @@ import {
 import { verifyFingerprint, type BioFailure, type BioOwner } from "./lib/biometric";
 import { SAMPLES } from "./mocks/fingerprints";
 import { CATEGORIES, searchProducts, type CatalogKind } from "./data/deviceCatalog";
-import { useMqtt, type SensorData, type MqttStatus } from "./hooks/useMqtt";
+import { useMqtt, type AutomationModes, type SensorData, type MqttStatus } from "./hooks/useMqtt";
 import { useSensorData, type SensorPoint } from "./hooks/useSensorData";
 import { useAutomation } from "./hooks/useAutomation";
 import SensorHistoryCard, { type Thresholds } from "./components/SensorHistoryCard";
-import { describeRule, resolveRuleConfig, ruleThresholds } from "./lib/ruleEngine";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -36,6 +35,7 @@ type AppView = "login" | "register" | "main";
 type Account = { username: string; name: string; role: "admin" | "member" };
 
 const biometricLoginKey = (username: string) => `bio-login:${username.trim().toLowerCase()}`;
+const darkModePreferenceKey = (username: string) => `dark-mode:${username.trim().toLowerCase()}`;
 
 function readBiometricLoginPreference(username: string): boolean {
   try {
@@ -61,8 +61,6 @@ type Schedule = {
 type LogEntry = { id: string; time: string; device: string; action: string; user: string };
 
 type Alert = { id: string; level: "warning" | "critical"; title: string; detail: string; time: string; read: boolean };
-
-type AutoRule = { id: string; condition: string; action: string; enabled: boolean; config?: unknown };
 
 type Member = { id: string; name: string; username: string; access: string[] };
 
@@ -101,12 +99,6 @@ const INIT_ALERTS: Alert[] = [
   { id: "a2", level: "critical", title: "Quạt mất kết nối", detail: "Mất kết nối từ 08:30", time: "08:30", read: false },
 ];
 
-const INIT_RULES: AutoRule[] = [
-  { id: "r1", condition: "Nhiệt độ > 28°C", action: "Bật quạt 50% (tắt khi ≤ 27°C)", enabled: true },
-  { id: "r2", condition: "Ánh sáng < 50%", action: "Bật đèn chính", enabled: true },
-  { id: "r3", condition: "Phát hiện chuyển động sau 22:00", action: "Gửi cảnh báo + khóa cửa trước", enabled: false },
-];
-
 const INIT_MEMBERS: Member[] = [
   { id: "m1", name: "Mai Nguyen", username: "mai", access: ["lights", "climate"] },
   { id: "m2", name: "Minh Tran", username: "minh", access: ["lights"] },
@@ -138,11 +130,6 @@ const DEFAULT_DEVICE_DETAILS: Record<string, string> = {
   "2 bulbs · 80%": "2 bóng đèn · 80%",
   "2 bulbs · 40%": "2 bóng đèn · 40%",
   "Locked · 2 min ago": "Đã khóa · 2 phút trước",
-};
-const DEFAULT_RULES: Record<string, { condition: string; action: string }> = {
-  r1: { condition: "Nhiệt độ > 28°C", action: "Bật quạt 50% (tắt khi ≤ 27°C)" },
-  r2: { condition: "Ánh sáng < 50%", action: "Bật đèn chính" },
-  r3: { condition: "Phát hiện chuyển động sau 22:00", action: "Gửi cảnh báo + khóa cửa trước" },
 };
 const DEFAULT_ALERT_TEXT: Record<string, string> = {
   "Motion detected": "Phát hiện chuyển động",
@@ -431,7 +418,7 @@ function DeviceDetailModal({
 
   const unlockDoor = () => {
     const open = () => {
-      // V14: Send "A" to open servo door
+      // V14: Send "1" to open the servo door
       onMqttDoorOpen();
       onUpdate("door", { active: false, detail: "Đang mở… (servo)", online: true });
       addLog("Cửa trước", doorBiometricRequired ? "Mở cửa (sinh trắc học + MQTT V14)" : "Mở cửa trực tiếp (MQTT V14)", userName);
@@ -1306,12 +1293,11 @@ function HomeTab({
 // ─── Automation tab ────────────────────────────────────────────────────────────
 
 function AutomationTab({
-  schedules, setSchedules, rules, setRules, devices, addLog, userName, darkMode, onToggleDarkMode,
+  schedules, setSchedules, devices, addLog, userName, automationModes, onToggleMode,
 }: {
   schedules: Schedule[]; setSchedules: (s: Schedule[]) => void;
-  rules: AutoRule[]; setRules: (r: AutoRule[]) => void;
   devices: Device[]; addLog: (d: string, a: string, u: string) => void; userName: string;
-  darkMode: boolean; onToggleDarkMode: () => void;
+  automationModes: AutomationModes; onToggleMode: (mode: keyof AutomationModes) => void;
 }) {
   const [showScheduleModal, setShowScheduleModal] = useState(false);
 
@@ -1329,16 +1315,6 @@ function AutomationTab({
     setSchedules(schedules.filter((s) => s.id !== id));
     supabase.from("schedules").delete().eq("id", id).then(({ error }) => {
       if (error) console.warn("schedule delete failed", error.message);
-    });
-  };
-
-  const toggleRule = (id: string) => {
-    const rule = rules.find((r) => r.id === id);
-    if (!rule) return;
-    const enabled = !rule.enabled;
-    setRules(rules.map((r) => r.id === id ? { ...r, enabled } : r));
-    supabase.from("automation_rules").update({ enabled }).eq("id", id).then(({ error }) => {
-      if (error) console.warn("automation rule update failed", error.message);
     });
   };
 
@@ -1370,42 +1346,33 @@ function AutomationTab({
 
       <div className="px-5 pt-7">
         <p className="font-display text-xl font-bold tracking-tight">Ngữ cảnh &amp; quy tắc tự động hóa</p>
-        <p className="mt-1 text-sm text-label-2">Quản lý tự động hóa và giao diện ngôi nhà</p>
+        <p className="mt-1 text-sm text-label-2">Quản lý các chế độ tự động của YoloHome</p>
       </div>
 
       <section className="mt-5 grid grid-cols-2 gap-3 px-5">
-        {rules.map((rule) => {
-          const color = rule.id === "r1" ? "bg-rose-700" : rule.id === "r2" ? "bg-amber-700" : "bg-violet-700";
+        {([
+          { mode: "led", title: "Tự động đèn", description: "Theo cảm biến ánh sáng · V15", color: "bg-amber-700" },
+          { mode: "fan", title: "Tự động quạt", description: "Theo nhiệt độ và độ ẩm · V16", color: "bg-sky-700" },
+          { mode: "motion", title: "Chuyển động", description: "Cảnh báo sau 22:00 · V17 đang triển khai", color: "bg-violet-700" },
+        ] as const).map(({ mode, title, description, color }) => {
+          const enabled = automationModes[mode];
           return (
-            <button key={rule.id} type="button" onClick={() => toggleRule(rule.id)} aria-pressed={rule.enabled}
+            <button key={mode} type="button" onClick={() => onToggleMode(mode)} aria-pressed={enabled}
               className={`min-h-40 rounded-3xl p-4 text-left transition active:scale-95
-                ${rule.enabled ? `${color} text-white shadow-lg` : "bg-card text-label shadow-sm ring-1 ring-line-subtle"}`}>
+                ${enabled ? `${color} text-white shadow-lg` : "bg-card text-label shadow-sm ring-1 ring-line-subtle"}`}>
               <span className={`mb-3 inline-grid size-10 place-items-center rounded-2xl
-                ${rule.enabled ? "bg-white/20" : "bg-fill"}`}>
-                <Icon name="spark" className={`size-5 ${rule.enabled ? "text-white" : "text-label"}`} />
+                ${enabled ? "bg-white/20" : "bg-fill"}`}>
+                <Icon name={mode === "led" ? "bulb" : mode === "fan" ? "air" : "wifi"}
+                  className={`size-5 ${enabled ? "text-white" : "text-label"}`} />
               </span>
-              <p className="text-sm font-bold">{rule.condition}</p>
-              <p className={`mt-1 text-xs ${rule.enabled ? "text-white/80" : "text-label-2"}`}>{rule.action}</p>
-              {rule.enabled && (
+              <p className="text-sm font-bold">{title}</p>
+              <p className={`mt-1 text-xs ${enabled ? "text-white/80" : "text-label-2"}`}>{description}</p>
+              {enabled && (
                 <span className="mt-2 inline-block rounded-full bg-white/20 px-2 py-0.5 text-xs font-semibold">Đang bật</span>
               )}
             </button>
           );
         })}
-        <button type="button" onClick={onToggleDarkMode} aria-pressed={darkMode}
-          className={`min-h-40 rounded-3xl p-4 text-left transition active:scale-95
-            ${darkMode ? "bg-slate-800 text-white shadow-lg" : "bg-card text-label shadow-sm ring-1 ring-line-subtle"}`}>
-          <span className={`mb-3 inline-grid size-10 place-items-center rounded-2xl ${darkMode ? "bg-white/20" : "bg-fill"}`}>
-            <Icon name="moon" className={`size-5 ${darkMode ? "text-white" : "text-label"}`} />
-          </span>
-          <p className="text-sm font-bold">{darkMode ? "Tắt dark mode" : "Bật dark mode"}</p>
-          <p className={`mt-1 text-xs ${darkMode ? "text-white/80" : "text-label-2"}`}>
-            {darkMode ? "Giao diện tối" : "Bật giao diện tối"}
-          </p>
-          {darkMode && (
-              <span className="mt-2 inline-block rounded-full bg-white/20 px-2 py-0.5 text-xs font-semibold">Đang bật</span>
-          )}
-        </button>
       </section>
 
       <section className="mt-7 px-5">
@@ -1482,10 +1449,10 @@ function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCancel }: {
 // ─── Devices tab ──────────────────────────────────────────────────────────────
 
 function DevicesTab({
-  devices, alerts, log, isAdmin, onToggle, onOpenDetail, onAddDevice, onDeleteDevice, onDismissAlert, onOpenLog,
+  devices, alerts, isAdmin, onToggle, onOpenDetail, onAddDevice, onDeleteDevice, onDismissAlert, onOpenLog,
 }: {
   onOpenLog: () => void;
-  devices: Device[]; alerts: Alert[]; log: LogEntry[]; isAdmin: boolean;
+  devices: Device[]; alerts: Alert[]; isAdmin: boolean;
   onToggle: (id: string) => void; onOpenDetail: (d: Device) => void;
   onAddDevice: () => void; onDeleteDevice: (id: string) => void;
   onDismissAlert: (id: string) => void;
@@ -1575,22 +1542,6 @@ function DevicesTab({
             Xem tất cả <Icon name="arrow" className="size-3.5" />
           </button>
         </div>
-        <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto px-5 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {log.slice(0, 10).map((entry) => (
-            <button key={entry.id} type="button" onClick={onOpenLog}
-              className="w-44 shrink-0 snap-start rounded-2xl bg-card p-4 text-left shadow-sm ring-1 ring-line-subtle">
-              <div className="mb-3 flex items-center justify-between">
-                <span className="grid size-7 place-items-center rounded-xl bg-fill text-label-2">
-                  <Icon name="clock" className="size-3.5" />
-                </span>
-                <span className="text-xs font-medium text-label-3">{entry.time}</span>
-              </div>
-              <p className="truncate text-sm font-semibold">{entry.device}</p>
-              <p className="mt-0.5 line-clamp-2 min-h-8 text-xs text-label-2">{entry.action}</p>
-              <p className="mt-2 text-xs text-label-3">{entry.user}</p>
-            </button>
-          ))}
-        </div>
       </section>
 
       {pendingDelete && (
@@ -1669,7 +1620,7 @@ function LogPager({ current, pageCount, onChange }: { current: number; pageCount
 
 // ─── Activity log page ────────────────────────────────────────────────────────
 
-const LOG_PAGE_SIZE = 3;
+const LOG_PAGE_SIZE = 8;
 
 function ActivityLogPage({ log, onClose }: { log: LogEntry[]; onClose: () => void }) {
   const users = ["Tất cả", ...Array.from(new Set(log.map((l) => l.user)))];
@@ -1727,11 +1678,13 @@ function ActivityLogPage({ log, onClose }: { log: LogEntry[]; onClose: () => voi
 function SettingsTab({
   currentUser, devices, members, setMembers, onLogout,
   bioLoginEnabled, onToggleBioLogin, doorBiometricRequired, onToggleDoorBiometric,
+  darkMode, onToggleDarkMode,
 }: {
   currentUser: Account; devices: Device[]; members: Member[];
   setMembers: (m: Member[]) => void; onLogout: () => void;
   bioLoginEnabled: boolean; onToggleBioLogin: () => void;
   doorBiometricRequired: boolean; onToggleDoorBiometric: () => void;
+  darkMode: boolean; onToggleDarkMode: () => void;
 }) {
   const [showAddMember, setShowAddMember] = useState(false);
   const [newName, setNewName] = useState("");
@@ -1832,6 +1785,22 @@ function SettingsTab({
               {currentUser.role === "admin" ? "Quản trị viên" : "Thành viên"}
             </span>
           </div>
+        </div>
+      </section>
+
+      <section className="mt-6 px-5">
+        <div className="mb-4 flex items-center gap-2">
+          <Icon name="moon" className="size-5 text-label-2" />
+          <p className="font-bold">Giao diện</p>
+        </div>
+        <div className="flex items-center justify-between rounded-2xl bg-card p-4 shadow-sm ring-1 ring-line-subtle">
+          <div className="pr-3">
+            <p className="text-sm font-bold">Chế độ tối</p>
+            <p className={`mt-1 text-xs font-semibold ${darkMode ? "text-indigo-600" : "text-label-3"}`}>
+              {darkMode ? "Đang bật" : "Đang tắt"}
+            </p>
+          </div>
+          <Switch checked={darkMode} onChange={onToggleDarkMode} label="Chế độ tối" />
         </div>
       </section>
 
@@ -1957,13 +1926,7 @@ export default function App() {
   const [bioLoginEnabled, setBioLoginEnabled] = useState(false);
   const [doorBiometricRequired, setDoorBiometricRequired] = useState(true);
   const [activeNav, setActiveNav] = useState<"Home" | "Automation" | "Devices" | "Settings">("Home");
-  const [darkMode, setDarkMode] = useState(() => {
-    try {
-      const saved = localStorage.getItem("dark-mode");
-      if (saved !== null) return saved === "true";
-    } catch { /* Use the system preference when storage is unavailable. */ }
-    return window.matchMedia("(prefers-color-scheme: dark)").matches;
-  });
+  const [darkMode, setDarkMode] = useState(false);
 
   const [devices, setDevices] = useState<Device[]>(INIT_DEVICES);
   const [activeRoom, setActiveRoom] = useState("Living room");
@@ -1972,7 +1935,6 @@ export default function App() {
   const [showLog, setShowLog] = useState(false);
 
   const [schedules, setSchedules] = useState<Schedule[]>(INIT_SCHEDULES);
-  const [rules, setRules] = useState<AutoRule[]>(INIT_RULES);
 
   const logSeq = useRef(0);
   const alertSeq = useRef(0);
@@ -1995,12 +1957,21 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = darkMode ? "dark" : "light";
-    try {
-      localStorage.setItem("dark-mode", String(darkMode));
-    } catch (error) {
-      console.warn("Could not save theme preference", error);
-    }
   }, [darkMode]);
+
+  useEffect(() => {
+    if (!currentUser) {
+      setDarkMode(false);
+      return;
+    }
+    try {
+      const saved = localStorage.getItem(darkModePreferenceKey(currentUser.username));
+      setDarkMode(saved === "true");
+    } catch (error) {
+      console.warn("Could not load theme preference", error);
+      setDarkMode(false);
+    }
+  }, [currentUser?.username]);
 
   useEffect(() => {
     if (!currentUser) {
@@ -2050,7 +2021,17 @@ export default function App() {
         }
       });
   };
-  const toggleDarkMode = () => setDarkMode((enabled) => !enabled);
+  const toggleDarkMode = () => {
+    if (!currentUser) return;
+    const next = !darkMode;
+    setDarkMode(next);
+    try {
+      localStorage.setItem(darkModePreferenceKey(currentUser.username), String(next));
+    } catch (error) {
+      console.warn("Could not save theme preference", error);
+      setNotice("Không thể lưu tùy chọn chế độ tối trên thiết bị này.");
+    }
+  };
 
   // Servo opens for 2 s then closes by itself, so show "locked" again shortly after
   const openDoorAndRelock = () => {
@@ -2102,11 +2083,10 @@ export default function App() {
     : liveDevices.filter((device) => canControlDevice(device.id));
 
   const loadData = async () => {
-    const [dev, lg, schedulesResult, rulesResult, membersResult, alertsResult, nt] = await Promise.all([
+    const [dev, lg, schedulesResult, membersResult, alertsResult, nt] = await Promise.all([
       supabase.from("devices").select("*").order("created_at"),
       supabase.from("activity_log").select("*").order("created_at", { ascending: false }).limit(200),
       supabase.from("schedules").select("*").order("created_at"),
-      supabase.from("automation_rules").select("*").order("created_at"),
       supabase.from("members").select("*").order("created_at").order("id"),
       supabase.from("alerts").select("*").order("created_at", { ascending: false }),
       supabase.from("notifications").select("*").is("dismissed_at", null).order("created_at", { ascending: false }).limit(50),
@@ -2127,25 +2107,6 @@ export default function App() {
         days: row.days as string[],
         enabled: row.enabled,
       })));
-    }
-    if (!rulesResult.error && rulesResult.data && rulesResult.data.length > 0) {
-      setRules(rulesResult.data.map((row) => {
-        // A rule the engine understands is described from its config, so the text always matches what runs.
-        const config = (row as { config?: unknown }).config ?? null;
-        const resolved = resolveRuleConfig(row.id, config);
-        const text = resolved ? describeRule(resolved) : null;
-        return {
-          id: row.id,
-          condition: text?.condition ?? (row.condition.includes("Temperature") || row.condition.startsWith("Light level") || row.condition.startsWith("Motion detected")
-            ? DEFAULT_RULES[row.id]?.condition ?? row.condition
-            : row.condition),
-          action: text?.action ?? (row.action.startsWith("Turn on") || row.action.startsWith("Alert +")
-            ? DEFAULT_RULES[row.id]?.action ?? row.action
-            : row.action),
-          enabled: row.enabled,
-          config,
-        };
-      }));
     }
     if (!membersResult.error && membersResult.data) {
       setMembers(membersResult.data.map((row) => ({
@@ -2221,9 +2182,6 @@ export default function App() {
         void loadData();
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "scenes" }, () => {
-        void loadData();
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "automation_rules" }, () => {
         void loadData();
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "members" }, () => {
@@ -2325,19 +2283,9 @@ export default function App() {
     });
   };
 
-  // ── Automation: observers of the sensor event bus (see src/hooks/useAutomation.ts) ──
-  const devicesRef = useRef(devices);
-  devicesRef.current = devices;
+  // ── Sensor alerts: firmware owns the automatic device controls ──
   const alertsRef = useRef(alerts);
   alertsRef.current = alerts;
-
-  // The automation acts for the whole home, so it skips the per-member permission check in updateDevice.
-  const applyAutomationPatch = (id: string, patch: Partial<Device>) => {
-    setDevices((prev) => prev.map((d) => d.id === id ? { ...d, ...patch } : d));
-    supabase.from("devices").update(deviceToRow(patch)).eq("id", id).then(({ error }) => {
-      if (error) console.warn("automation device update failed", error.message);
-    });
-  };
 
   // One open alert per title: raising it again while it is still unread does nothing.
   const raiseAlert = (level: "warning" | "critical", title: string, detail: string) => {
@@ -2364,17 +2312,12 @@ export default function App() {
   };
 
   useAutomation({
-    // Admin only: every open session would otherwise send the same command and raise the same alert.
     enabled: mqttEnabled && mqttStatus === "connected" && currentUser?.role === "admin",
-    rules,
-    commands: { setFanSpeed: mqtt.setFanSpeed, setLed: mqtt.setLed },
-    getDevice: (id) => devicesRef.current.find((d) => d.id === id),
-    patchDevice: applyAutomationPatch,
     addLog,
     raiseAlert,
     resolveAlert,
   });
-  const sensorThresholds = useMemo(() => ruleThresholds(rules), [rules]);
+  const sensorThresholds = useMemo<Thresholds>(() => ({}), []);
 
   const simulateSensorMotion = (sensor: Device) => {
     const now = new Date();
@@ -2400,39 +2343,10 @@ export default function App() {
     });
     addLog(sensor.name, "Phát hiện chuyển động (mô phỏng)", "Cảm biến");
     updateDevice(sensor.id, { active: true, online: true, detail: "Phát hiện chuyển động · Vừa xong" });
-
-    const motionRule = rules.find((rule) => rule.id === "r3" && rule.enabled);
-    if (motionRule && now.getHours() >= 22) {
-      updateDevice("door", { active: true, detail: "Đã khóa tự động · Vừa xong" });
-      addLog("Tự động hóa", motionRule.action, "Hệ thống");
-    }
   };
 
   const applySensorReadings = (sensor: Device, temperature: number, lightLevel: number) => {
     addLog(sensor.name, `Số đo: ${temperature}°C · ${lightLevel} lux`, "Cảm biến");
-
-    const temperatureRule = rules.find((rule) => rule.id === "r1" && rule.enabled);
-    if (temperatureRule && temperature > 28) {
-      updateDevice("climate", {
-        active: true,
-        online: true,
-        temperature: 22,
-        mode: "cool",
-        detail: "22° · Làm mát",
-      });
-      addLog("Tự động hóa", temperatureRule.action, "Hệ thống");
-    }
-
-    const lightRule = rules.find((rule) => rule.id === "r2" && rule.enabled);
-    if (lightRule && lightLevel < 50) {
-      updateDevice("lights", {
-        active: true,
-        online: true,
-        brightness: 60,
-        detail: "4 bóng đèn · 60%",
-      });
-      addLog("Tự động hóa", lightRule.action, "Hệ thống");
-    }
   };
 
   const deleteDevice = (id: string) => {
@@ -2549,12 +2463,23 @@ export default function App() {
               )}
               {activeNav === "Automation" && currentUser.role === "admin" && (
                 <AutomationTab schedules={schedules}
-                  setSchedules={setSchedules} rules={rules} setRules={setRules}
+                  setSchedules={setSchedules}
                   devices={availableDevices} addLog={addLog} userName={currentUser.name}
-                  darkMode={darkMode} onToggleDarkMode={toggleDarkMode} />
+                  automationModes={mqtt.automationModes}
+                  onToggleMode={(mode) => {
+                    const enabled = !mqtt.automationModes[mode];
+                    const sent = mode === "led"
+                      ? mqtt.setAutoLed(enabled)
+                      : mode === "fan"
+                        ? mqtt.setAutoFan(enabled)
+                        : mqtt.setAutoMotion(enabled);
+                    if (!sent) setNotice("MQTT chưa kết nối; YoloHome chưa nhận được lệnh tự động hóa.");
+                    else setNotice(null);
+                  }}
+                  />
               )}
               {activeNav === "Devices" && (
-                <DevicesTab devices={availableDevices} alerts={alerts} log={log}
+                <DevicesTab devices={availableDevices} alerts={alerts}
                   isAdmin={currentUser.role === "admin"}
                   onToggle={toggleDevice} onOpenDetail={setDetailDevice} onOpenLog={() => setShowLog(true)}
                   onAddDevice={() => setShowAddDevice(true)}
@@ -2565,7 +2490,8 @@ export default function App() {
                   members={members} setMembers={setMembers} onLogout={handleLogout}
                   bioLoginEnabled={bioLoginEnabled} onToggleBioLogin={toggleBioLogin}
                   doorBiometricRequired={doorBiometricRequired}
-                  onToggleDoorBiometric={() => setDoorBiometricSetting(!doorBiometricRequired)} />
+                  onToggleDoorBiometric={() => setDoorBiometricSetting(!doorBiometricRequired)}
+                  darkMode={darkMode} onToggleDarkMode={toggleDarkMode} />
               )}
             </div>
 

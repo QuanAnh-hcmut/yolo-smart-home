@@ -19,10 +19,15 @@ export const TOPICS = {
   led: "V10", // "1" / "0"
   ledColor: "V11", // "#rrggbb"
   fan: "V12", // 0-100
-  door: "V14", // "A" = open
+  door: "V14", // "1" = open
+  autoLed: "V15", // "1" = automatic, "0" = manual
+  autoFan: "V16", // "1" = automatic, "0" = manual
+  autoMotion: "V17", // planned motion automation
+  autoStatus: "V13", // mode status published by YoloHome
 } as const;
 
 export type MqttStatus = "disconnected" | "connecting" | "connected" | "error";
+export type AutomationModes = { led: boolean; fan: boolean; motion: boolean };
 
 export type SensorData = {
   temperature: number | null;
@@ -32,6 +37,7 @@ export type SensorData = {
 };
 
 const EMPTY_SENSOR: SensorData = { temperature: null, humidity: null, lightLevel: null, updatedAt: null };
+const INITIAL_AUTOMATION_MODES: AutomationModes = { led: false, fan: false, motion: false };
 
 /**
  * Owns the MQTT connection. Besides returning React state for the UI, it publishes what happens
@@ -44,6 +50,7 @@ export function useMqtt(enabled: boolean) {
   const latestRef = useRef<SensorData>(EMPTY_SENSOR);
   const [status, setStatus] = useState<MqttStatus>("disconnected");
   const [sensorData, setSensorData] = useState<SensorData>(EMPTY_SENSOR);
+  const [automationModes, setAutomationModes] = useState<AutomationModes>(INITIAL_AUTOMATION_MODES);
 
   // Single place that changes the status, so React state and the bus never disagree.
   const updateStatus = useCallback((next: MqttStatus | ((s: MqttStatus) => MqttStatus)) => {
@@ -70,8 +77,8 @@ export function useMqtt(enabled: boolean) {
 
     client.on("connect", () => {
       updateStatus("connected");
-      const sensorTopics = [TOPICS.temperature, TOPICS.humidity, TOPICS.light].map((t) => PREFIX + t);
-      client.subscribe(sensorTopics, { qos: 0 }, (err) => {
+      const subscribedTopics = [TOPICS.temperature, TOPICS.humidity, TOPICS.light, TOPICS.autoStatus].map((t) => PREFIX + t);
+      client.subscribe(subscribedTopics, { qos: 0 }, (err) => {
         if (err) console.warn("[MQTT] subscribe failed", err.message);
       });
     });
@@ -85,7 +92,16 @@ export function useMqtt(enabled: boolean) {
 
     client.on("message", (topic, payload) => {
       const key = topic.split("/").pop();
-      const value = Number(payload.toString().trim());
+      const message = payload.toString().trim();
+      if (key === TOPICS.autoStatus) {
+        if (message === "Den_tu_dong") setAutomationModes((modes) => ({ ...modes, led: true }));
+        else if (message === "Den_thu_cong") setAutomationModes((modes) => ({ ...modes, led: false }));
+        else if (message === "Quat_tu_dong") setAutomationModes((modes) => ({ ...modes, fan: true }));
+        else if (message === "Quat_thu_cong") setAutomationModes((modes) => ({ ...modes, fan: false }));
+        return;
+      }
+
+      const value = Number(message);
       if (!Number.isFinite(value)) return;
       const v = Math.round(value * 10) / 10;
       const ts = Date.now();
@@ -127,7 +143,25 @@ export function useMqtt(enabled: boolean) {
     (pct: number) => publish(TOPICS.fan, String(Math.max(0, Math.min(100, Math.round(pct))))),
     [publish],
   );
-  const openDoor = useCallback(() => publish(TOPICS.door, "A"), [publish]);
+  const openDoor = useCallback(() => publish(TOPICS.door, "1"), [publish]);
+  const setAutoLed = useCallback((enabled: boolean) => {
+    const sent = publish(TOPICS.autoLed, enabled ? "1" : "0");
+    if (sent) setAutomationModes((modes) => ({ ...modes, led: enabled }));
+    return sent;
+  }, [publish]);
+  const setAutoFan = useCallback((enabled: boolean) => {
+    const sent = publish(TOPICS.autoFan, enabled ? "1" : "0");
+    if (sent) setAutomationModes((modes) => ({ ...modes, fan: enabled }));
+    return sent;
+  }, [publish]);
+  const setAutoMotion = useCallback((enabled: boolean) => {
+    const sent = publish(TOPICS.autoMotion, enabled ? "1" : "0");
+    if (sent) setAutomationModes((modes) => ({ ...modes, motion: enabled }));
+    return sent;
+  }, [publish]);
 
-  return { status, sensorData, publish, setLed, setLedColor, setFanSpeed, openDoor };
+  return {
+    status, sensorData, automationModes, publish, setLed, setLedColor, setFanSpeed, openDoor,
+    setAutoLed, setAutoFan, setAutoMotion,
+  };
 }
