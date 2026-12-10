@@ -9,6 +9,7 @@ import { SAMPLES } from "./mocks/fingerprints";
 import { CATEGORIES, searchProducts, type CatalogKind } from "./data/deviceCatalog";
 import { useMqtt, type AutomationModes, type SensorData, type MqttStatus } from "./hooks/useMqtt";
 import { useSensorData, type SensorPoint } from "./hooks/useSensorData";
+import { useScheduleRunner } from "./hooks/useScheduleRunner";
 import { useAutomation } from "./hooks/useAutomation";
 import SensorHistoryCard, { type Thresholds } from "./components/SensorHistoryCard";
 
@@ -76,11 +77,6 @@ const INIT_DEVICES: Device[] = [
   { id: "yolo-sensor", name: "Cảm biến YoloHome", detail: "Chờ kết nối MQTT…", icon: "wifi", color: "bg-violet-100 text-violet-700", active: false, online: false, type: "Sensor", sensorTemperature: undefined, lightLevel: undefined, room: "Living room" },
 ];
 
-
-const INIT_SCHEDULES: Schedule[] = [
-  { id: "s1", deviceId: "lights", deviceName: "Đèn chính", action: "off", time: "23:00", days: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], enabled: true },
-  { id: "s2", deviceId: "climate", deviceName: "Điều hòa", action: "on", time: "06:30", days: ["Mon", "Tue", "Wed", "Thu", "Fri"], enabled: true },
-];
 
 const INIT_LOG: LogEntry[] = [
   { id: "l1", time: "09:12", device: "Đèn chính", action: "Đã bật", user: "Alex" },
@@ -976,7 +972,6 @@ function LoginScreen({
         {"Chưa có tài khoản? "}
         <button onClick={onRegister} className="font-semibold text-accent">Đăng ký</button>
       </p>
-      <p className="mt-4 text-center text-xs text-label-3">Mật khẩu dùng thử: 1234</p>
     </div>
   );
 }
@@ -1300,6 +1295,7 @@ function AutomationTab({
   automationModes: AutomationModes; onToggleMode: (mode: keyof AutomationModes) => void;
 }) {
   const [showScheduleModal, setShowScheduleModal] = useState(false);
+  const schedulableDevices = devices.filter((device) => device.id !== "door" && device.type !== "Sensor");
 
   const toggleSchedule = (id: string) => {
     const schedule = schedules.find((s) => s.id === id);
@@ -1323,7 +1319,7 @@ function AutomationTab({
       {showScheduleModal && (
         <div className="absolute inset-0 z-40 bg-black/20" onClick={() => setShowScheduleModal(false)}>
           <div onClick={(e) => e.stopPropagation()}>
-            <ScheduleModal devices={devices}
+            <ScheduleModal devices={schedulableDevices}
               onSave={(s) => {
                 setSchedules([...schedules, s]);
                 supabase.from("schedules").insert({
@@ -1345,15 +1341,15 @@ function AutomationTab({
       )}
 
       <div className="px-5 pt-7">
-        <p className="font-display text-xl font-bold tracking-tight">Ngữ cảnh &amp; quy tắc tự động hóa</p>
-        <p className="mt-1 text-sm text-label-2">Quản lý các chế độ tự động của YoloHome</p>
+        <p className="font-display text-xl font-bold tracking-tight">Tự động</p>
+        <p className="mt-1 text-sm text-label-2">Lịch chạy theo giờ địa phương khi app đang mở bằng tài khoản quản trị.</p>
       </div>
 
       <section className="mt-5 grid grid-cols-2 gap-3 px-5">
         {([
           { mode: "led", title: "Tự động đèn", description: "Theo cảm biến ánh sáng · V15", color: "bg-amber-700" },
           { mode: "fan", title: "Tự động quạt", description: "Theo nhiệt độ và độ ẩm · V16", color: "bg-sky-700" },
-          { mode: "motion", title: "Chuyển động", description: "Cảnh báo sau 22:00 · V17 đang triển khai", color: "bg-violet-700" },
+          { mode: "motion", title: "Chuyển động", description: "Tự động đóng/mở cửa theo cảm biến · V17", color: "bg-violet-700" },
         ] as const).map(({ mode, title, description, color }) => {
           const enabled = automationModes[mode];
           return (
@@ -1378,7 +1374,7 @@ function AutomationTab({
       <section className="mt-7 px-5">
         <div className="flex items-center justify-between mb-4">
           <p className="font-bold">Lịch</p>
-          <button onClick={() => setShowScheduleModal(true)}
+          <button onClick={() => setShowScheduleModal(true)} disabled={schedulableDevices.length === 0}
             className="flex items-center gap-1 min-h-11 rounded-full bg-ink px-3 py-1.5 text-xs font-semibold text-on-ink">
             <Icon name="plus" className="size-3.5" />
             Thêm
@@ -1934,7 +1930,7 @@ export default function App() {
   const [detailDevice, setDetailDevice] = useState<Device | null>(null);
   const [showLog, setShowLog] = useState(false);
 
-  const [schedules, setSchedules] = useState<Schedule[]>(INIT_SCHEDULES);
+  const [schedules, setSchedules] = useState<Schedule[]>([]);
 
   const logSeq = useRef(0);
   const alertSeq = useRef(0);
@@ -2040,7 +2036,7 @@ export default function App() {
     return sent;
   };
   const sensorHistory = useSensorData(sensorData, mqttEnabled && mqttStatus === "connected");
-  // Firmware publishes V1-V3 every 30 s; treat the board as offline after 90 s of silence
+  // Firmware publishes V1-V3 every 5 s; treat the board as offline after 90 s of silence
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!mqttEnabled) return;
@@ -2097,8 +2093,11 @@ export default function App() {
     else setDevices((dev.data as DeviceRow[]).map((row) => localizeDefaultDevice(rowToDevice(row) as Device)));
     if (lg.error) console.warn("Could not load activity log", lg.error.message);
     else setLog((lg.data as LogRow[]).map(rowToLog));
-    if (!schedulesResult.error && schedulesResult.data && schedulesResult.data.length > 0) {
-      setSchedules(schedulesResult.data.map((row) => ({
+    if (schedulesResult.error) {
+      console.warn("Could not load schedules", schedulesResult.error.message);
+      setSchedules([]);
+    } else {
+      setSchedules((schedulesResult.data ?? []).map((row) => ({
         id: row.id,
         deviceId: row.device_id,
         deviceName: DEFAULT_DEVICE_NAMES[row.device_id]?.[row.device_name] ?? row.device_name,
@@ -2275,6 +2274,36 @@ export default function App() {
       if (error) { console.warn("device update failed", error.message); loadData(); }
     });
   };
+
+  const executeSchedule = (schedule: Schedule) => {
+    const device = devices.find((candidate) => candidate.id === schedule.deviceId);
+    if (!device || !canControlDevice(schedule.deviceId)) {
+      addLog(schedule.deviceName, "Không thực hiện lịch: không tìm thấy thiết bị hoặc không có quyền điều khiển", "Lịch");
+      return;
+    }
+    if (device.id === "door" || device.type === "Sensor") {
+      addLog(schedule.deviceName, "Không thực hiện lịch: thiết bị này không hỗ trợ bật/tắt theo lịch", "Lịch");
+      return;
+    }
+
+    const active = schedule.action === "on";
+    let sent = true;
+    if (schedule.deviceId === "lights") sent = mqtt.setLed(active);
+    if (schedule.deviceId === "purifier") {
+      sent = mqtt.setFanSpeed(active ? FAN_SPEED_BY_MODE[device.mode ?? "auto"] ?? 50 : 0);
+    }
+
+    if (!sent) {
+      addLog(schedule.deviceName, `Không thực hiện lịch ${schedule.time}: MQTT chưa kết nối`, "Lịch");
+      setNotice(`Đến giờ lịch cho ${schedule.deviceName} nhưng MQTT chưa kết nối; thiết bị chưa nhận được lệnh.`);
+      return;
+    }
+
+    updateDevice(schedule.deviceId, { active });
+    addLog(schedule.deviceName, `Theo lịch ${schedule.time}: đã ${active ? "bật" : "tắt"}`, "Lịch");
+  };
+
+  useScheduleRunner(schedules, view === "main" && currentUser?.role === "admin", executeSchedule);
 
   const addDevice = (d: Device) => {
     setDevices((prev) => [...prev, d]);

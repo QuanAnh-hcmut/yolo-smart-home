@@ -1,20 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
-import { bus } from "../lib/eventBus";
 import type { SensorData } from "./useMqtt";
 
 export type SensorPoint = { time: number; temperature: number | null; humidity: number | null; lightLevel: number | null };
 
-const MAX_POINTS = 120;      // chart memory: about 1 hour at one point every 30 s
+const MAX_POINTS = 120;      // chart memory: about 10 minutes at one point every 5 s
 const SETTLE_MS = 1_500;     // V1, V2, V3 arrive within moments of each other; wait for the set to settle
-const MIN_POINT_GAP_MS = 20_000;
+const MIN_POINT_GAP_MS = 4_000;
 
 /**
- * Observer of "sensor:reading". Keeps the chart history live (one point per board cycle) and saves a
- * row to sensor_readings at most once every `persistEveryMs`. No timers poll in the background:
- * work happens only when the board actually sends something.
+ * Keeps chart history live (one point per board cycle) and saves a row to sensor_readings at most
+ * once every `persistEveryMs`. No timers poll in the background: work happens only when the board
+ * actually sends something.
  */
-export function useSensorData(_sensorData: SensorData, enabled: boolean, persistEveryMs = 60_000) {
+export function useSensorData(sensorData: SensorData, enabled: boolean, persistEveryMs = 60_000) {
   const [history, setHistory] = useState<SensorPoint[]>([]);
 
   // Load the most recent saved history when the dashboard opens
@@ -45,34 +44,25 @@ export function useSensorData(_sensorData: SensorData, enabled: boolean, persist
   const lastSavedAt = useRef(0);
 
   useEffect(() => {
-    if (!enabled) return;
-    let settle: number | undefined;
-    let snapshot: SensorData | null = null;
-
-    const flush = () => {
-      const s = snapshot;
-      if (!s || s.updatedAt === null) return;
-      if (s.updatedAt - lastPointAt.current < MIN_POINT_GAP_MS) return;
-      lastPointAt.current = s.updatedAt;
-      const point: SensorPoint = { time: s.updatedAt, temperature: s.temperature, humidity: s.humidity, lightLevel: s.lightLevel };
+    const pointTime = sensorData.updatedAt;
+    if (!enabled || pointTime === null) return;
+    const snapshot = sensorData;
+    const settle = window.setTimeout(() => {
+      if (pointTime - lastPointAt.current < MIN_POINT_GAP_MS) return;
+      lastPointAt.current = pointTime;
+      const point: SensorPoint = { time: pointTime, temperature: snapshot.temperature, humidity: snapshot.humidity, lightLevel: snapshot.lightLevel };
       setHistory((prev) => [...prev.slice(-(MAX_POINTS - 1)), point]);
 
-      if (s.updatedAt - lastSavedAt.current >= persistEveryMs) {
-        lastSavedAt.current = s.updatedAt;
+      if (pointTime - lastSavedAt.current >= persistEveryMs) {
+        lastSavedAt.current = pointTime;
         supabase
           .from("sensor_readings")
-          .insert({ temperature: s.temperature, humidity: s.humidity, light_level: s.lightLevel })
+          .insert({ temperature: snapshot.temperature, humidity: snapshot.humidity, light_level: snapshot.lightLevel })
           .then(({ error }) => { if (error) console.warn("sensor_readings insert failed", error.message); });
       }
-    };
-
-    const off = bus.on("sensor:reading", (r) => {
-      snapshot = r.snapshot;
-      window.clearTimeout(settle);
-      settle = window.setTimeout(flush, SETTLE_MS);
-    });
-    return () => { off(); window.clearTimeout(settle); };
-  }, [enabled, persistEveryMs]);
+    }, SETTLE_MS);
+    return () => window.clearTimeout(settle);
+  }, [enabled, persistEveryMs, sensorData]);
 
   return history;
 }

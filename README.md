@@ -82,13 +82,15 @@ VITE_MQTT_PASSWORD=
 VITE_MQTT_TOPIC_PREFIX=YOLO_HOME_2/feeds/
 ```
 
-Ứng dụng nhận dữ liệu cảm biến từ `V1` (nhiệt độ), `V2` (độ ẩm), `V3` (ánh sáng); gửi lệnh điều khiển tới `V10`/`V11` (LED), `V12` (quạt) và `V14` (cửa). Topic thực tế được ghép với `VITE_MQTT_TOPIC_PREFIX`. Nếu firmware dùng topic trần, đặt prefix rỗng:
+Ứng dụng nhận dữ liệu cảm biến từ `V1` (nhiệt độ), `V2` (độ ẩm), `V3` (ánh sáng) và trạng thái chế độ từ `V13`; gửi lệnh tới `V10`/`V11` (LED), `V12` (quạt), `V14` (cửa), `V15` (tự động đèn), `V16` (tự động quạt) và `V17` (tự động đóng/mở cửa theo cảm biến). Topic thực tế được ghép với `VITE_MQTT_TOPIC_PREFIX`. Nếu firmware dùng topic trần, đặt prefix rỗng:
 
 ```dotenv
 VITE_MQTT_TOPIC_PREFIX=
 ```
 
 Thông tin kết nối MQTT được dùng trong trình duyệt, vì vậy không dùng tài khoản broker có quyền vượt quá phạm vi cần thiết. Không đưa mật khẩu thật vào tài liệu hoặc mã nguồn.
+
+Lịch bật/tắt được kiểm tra theo giờ địa phương trong tab trình duyệt khi app đang mở bằng tài khoản quản trị. Lịch được lưu trong Supabase; app gửi lệnh MQTT cho đèn/quạt được hỗ trợ và cập nhật trạng thái dashboard. Lịch không chạy khi app đã đóng; thiết bị cửa và cảm biến không hỗ trợ lịch bật/tắt.
 
 ## Lệnh
 

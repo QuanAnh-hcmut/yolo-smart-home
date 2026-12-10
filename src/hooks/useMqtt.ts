@@ -22,7 +22,7 @@ export const TOPICS = {
   door: "V14", // "1" = open
   autoLed: "V15", // "1" = automatic, "0" = manual
   autoFan: "V16", // "1" = automatic, "0" = manual
-  autoMotion: "V17", // planned motion automation
+  autoMotion: "V17", // automatic door control based on the board's motion sensor
   autoStatus: "V13", // mode status published by YoloHome
 } as const;
 
@@ -98,6 +98,8 @@ export function useMqtt(enabled: boolean) {
         else if (message === "Den_thu_cong") setAutomationModes((modes) => ({ ...modes, led: false }));
         else if (message === "Quat_tu_dong") setAutomationModes((modes) => ({ ...modes, fan: true }));
         else if (message === "Quat_thu_cong") setAutomationModes((modes) => ({ ...modes, fan: false }));
+        else if (message === "Cua_tu_dong") setAutomationModes((modes) => ({ ...modes, motion: true }));
+        else if (message === "Cua_thu_cong") setAutomationModes((modes) => ({ ...modes, motion: false }));
         return;
       }
 
