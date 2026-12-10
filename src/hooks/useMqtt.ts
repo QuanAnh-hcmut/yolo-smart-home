@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import mqtt, { type MqttClient } from "mqtt";
+import { bus } from "../lib/eventBus";
 
 // ─── Config (override in .env, see .env.example) ──────────────────────────────
 const env = import.meta.env;
@@ -32,15 +33,31 @@ export type SensorData = {
 
 const EMPTY_SENSOR: SensorData = { temperature: null, humidity: null, lightLevel: null, updatedAt: null };
 
+/**
+ * Owns the MQTT connection. Besides returning React state for the UI, it publishes what happens
+ * on the app event bus ("mqtt:status", "sensor:reading"), so other parts of the app can observe
+ * the board without being wired through props.
+ */
 export function useMqtt(enabled: boolean) {
   const clientRef = useRef<MqttClient | null>(null);
+  const statusRef = useRef<MqttStatus>("disconnected");
+  const latestRef = useRef<SensorData>(EMPTY_SENSOR);
   const [status, setStatus] = useState<MqttStatus>("disconnected");
   const [sensorData, setSensorData] = useState<SensorData>(EMPTY_SENSOR);
+
+  // Single place that changes the status, so React state and the bus never disagree.
+  const updateStatus = useCallback((next: MqttStatus | ((s: MqttStatus) => MqttStatus)) => {
+    const value = typeof next === "function" ? next(statusRef.current) : next;
+    if (value === statusRef.current) return;
+    statusRef.current = value;
+    setStatus(value);
+    bus.emit("mqtt:status", value);
+  }, []);
 
   useEffect(() => {
     if (!enabled) return;
 
-    setStatus("connecting");
+    updateStatus("connecting");
     const client = mqtt.connect(BROKER_URL, {
       username: USERNAME,
       password: PASSWORD,
@@ -52,18 +69,18 @@ export function useMqtt(enabled: boolean) {
     clientRef.current = client;
 
     client.on("connect", () => {
-      setStatus("connected");
+      updateStatus("connected");
       const sensorTopics = [TOPICS.temperature, TOPICS.humidity, TOPICS.light].map((t) => PREFIX + t);
       client.subscribe(sensorTopics, { qos: 0 }, (err) => {
         if (err) console.warn("[MQTT] subscribe failed", err.message);
       });
     });
-    client.on("reconnect", () => setStatus("connecting"));
-    client.on("close", () => setStatus((s) => (s === "error" ? s : "disconnected")));
-    client.on("offline", () => setStatus("disconnected"));
+    client.on("reconnect", () => updateStatus("connecting"));
+    client.on("close", () => updateStatus((s) => (s === "error" ? s : "disconnected")));
+    client.on("offline", () => updateStatus("disconnected"));
     client.on("error", (err) => {
       console.warn("[MQTT] error", err.message);
-      setStatus("error");
+      updateStatus("error");
     });
 
     client.on("message", (topic, payload) => {
@@ -71,23 +88,30 @@ export function useMqtt(enabled: boolean) {
       const value = Number(payload.toString().trim());
       if (!Number.isFinite(value)) return;
       const v = Math.round(value * 10) / 10;
-      setSensorData((prev) => {
-        const next = { ...prev, updatedAt: Date.now() };
-        if (key === TOPICS.temperature) next.temperature = v;
-        else if (key === TOPICS.humidity) next.humidity = v;
-        else if (key === TOPICS.light) next.lightLevel = v;
-        else return prev;
-        return next;
-      });
+      const ts = Date.now();
+
+      // Compute the next snapshot outside setState, so the bus is notified exactly once per message
+      // (a state updater function can run twice in React StrictMode).
+      const next: SensorData = { ...latestRef.current, updatedAt: ts };
+      let field: "temperature" | "humidity" | "lightLevel";
+      if (key === TOPICS.temperature) { next.temperature = v; field = "temperature"; }
+      else if (key === TOPICS.humidity) { next.humidity = v; field = "humidity"; }
+      else if (key === TOPICS.light) { next.lightLevel = v; field = "lightLevel"; }
+      else return;
+
+      latestRef.current = next;
+      setSensorData(next);
+      bus.emit("sensor:reading", { field, value: v, ts, snapshot: next });
     });
 
     return () => {
       client.end(true);
       clientRef.current = null;
-      setStatus("disconnected");
+      latestRef.current = EMPTY_SENSOR;
+      updateStatus("disconnected");
       setSensorData(EMPTY_SENSOR);
     };
-  }, [enabled]);
+  }, [enabled, updateStatus]);
 
   /** Trả về false nếu chưa kết nối (lệnh không được gửi). */
   const publish = useCallback((topic: string, payload: string) => {

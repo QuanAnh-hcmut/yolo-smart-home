@@ -65,8 +65,9 @@
    ```
 
 3. Trong Supabase Dashboard, mở **SQL Editor**, chạy nội dung [`supabase/schema.sql`](./supabase/schema.sql) **một lần** để tạo bảng, trigger, policy và dữ liệu mẫu.
-4. Vì ứng dụng dùng tên người dùng và PIN thay vì địa chỉ email, hãy tắt xác nhận email trong **Authentication → Providers → Email** trước khi đăng ký tài khoản.
-5. Tài khoản đầu tiên đăng ký sẽ được gán vai trò admin; các tài khoản tiếp theo là member.
+4. Chạy tiếp [`supabase/door_security_settings.sql`](./supabase/door_security_settings.sql) để tạo cài đặt xác thực sinh trắc khi mở cửa. Chỉ admin có thể thay đổi cài đặt này.
+5. Vì ứng dụng dùng tên người dùng và PIN thay vì địa chỉ email, hãy tắt xác nhận email trong **Authentication → Providers → Email** trước khi đăng ký tài khoản.
+6. Tài khoản đầu tiên đăng ký sẽ được gán vai trò admin; các tài khoản tiếp theo là member.
 
 Không đưa `service_role` key, mật khẩu MQTT hoặc tệp `.env` lên GitHub. Các biến có tiền tố `VITE_` được đóng gói vào mã frontend và người dùng có thể xem được. Supabase anon key được thiết kế để dùng ở client; hãy dựa vào Row Level Security (RLS) để bảo vệ dữ liệu.
 

@@ -260,7 +260,7 @@ create policy "devices update" on public.devices for update to authenticated
     public.is_admin()
     or exists (
       select 1
-      from public.members 
+      from public.members m
       join public.profiles p on lower(p.username) = lower(m.username)
       where p.id = auth.uid() and public.devices.id = any(m.access)
     )

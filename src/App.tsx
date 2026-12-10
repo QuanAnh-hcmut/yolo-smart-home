@@ -8,7 +8,10 @@ import { verifyFingerprint, type BioFailure, type BioOwner } from "./lib/biometr
 import { SAMPLES } from "./mocks/fingerprints";
 import { CATEGORIES, searchProducts, type CatalogKind } from "./data/deviceCatalog";
 import { useMqtt, type SensorData, type MqttStatus } from "./hooks/useMqtt";
-import { useSensorData } from "./hooks/useSensorData";
+import { useSensorData, type SensorPoint } from "./hooks/useSensorData";
+import { useAutomation } from "./hooks/useAutomation";
+import SensorHistoryCard, { type Thresholds } from "./components/SensorHistoryCard";
+import { describeRule, resolveRuleConfig, ruleThresholds } from "./lib/ruleEngine";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -32,6 +35,17 @@ type AppView = "login" | "register" | "main";
 
 type Account = { username: string; name: string; role: "admin" | "member" };
 
+const biometricLoginKey = (username: string) => `bio-login:${username.trim().toLowerCase()}`;
+
+function readBiometricLoginPreference(username: string): boolean {
+  try {
+    const saved = localStorage.getItem(biometricLoginKey(username));
+    return saved === null || saved === "true";
+  } catch {
+    return true;
+  }
+}
+
 type Device = {
   id: string; name: string; detail: string; icon: IconName; color: string;
   active: boolean; online: boolean; brightness?: number; temperature?: number;
@@ -48,11 +62,9 @@ type LogEntry = { id: string; time: string; device: string; action: string; user
 
 type Alert = { id: string; level: "warning" | "critical"; title: string; detail: string; time: string; read: boolean };
 
-type AutoRule = { id: string; condition: string; action: string; enabled: boolean };
+type AutoRule = { id: string; condition: string; action: string; enabled: boolean; config?: unknown };
 
 type Member = { id: string; name: string; username: string; access: string[] };
-
-type Scene = { id: string; name: string; desc: string; icon: IconName; color: string; active: boolean };
 
 // ─── Initial data ─────────────────────────────────────────────────────────────
 
@@ -90,21 +102,14 @@ const INIT_ALERTS: Alert[] = [
 ];
 
 const INIT_RULES: AutoRule[] = [
-  { id: "r1", condition: "Nhiệt độ > 28°C", action: "Bật điều hòa (chế độ làm mát)", enabled: true },
-  { id: "r2", condition: "Ánh sáng < 50 lux", action: "Bật đèn chính ở mức 60%", enabled: true },
+  { id: "r1", condition: "Nhiệt độ > 28°C", action: "Bật quạt 50% (tắt khi ≤ 27°C)", enabled: true },
+  { id: "r2", condition: "Ánh sáng < 50%", action: "Bật đèn chính", enabled: true },
   { id: "r3", condition: "Phát hiện chuyển động sau 22:00", action: "Gửi cảnh báo + khóa cửa trước", enabled: false },
 ];
 
 const INIT_MEMBERS: Member[] = [
   { id: "m1", name: "Mai Nguyen", username: "mai", access: ["lights", "climate"] },
   { id: "m2", name: "Minh Tran", username: "minh", access: ["lights"] },
-];
-
-const INIT_SCENES: Scene[] = [
-  { id: "easy-morning", name: "Buổi sáng nhẹ nhàng", desc: "Đèn · Điều hòa · Rèm cửa", icon: "sun", color: "bg-amber-700", active: false },
-  { id: "movie-night", name: "Xem phim", desc: "Giảm độ sáng · Bật máy lọc không khí", icon: "moon", color: "bg-violet-600", active: false },
-  { id: "sleep-mode", name: "Chế độ ngủ", desc: "Tắt thiết bị · Điều hòa 20°C", icon: "spark", color: "bg-indigo-600", active: false },
-  { id: "away-mode", name: "Rời khỏi nhà", desc: "Tắt thiết bị · Khóa cửa", icon: "shield", color: "bg-slate-700", active: false },
 ];
 
 const ROOMS = ["Living room", "Kitchen", "Bedroom"];
@@ -134,21 +139,9 @@ const DEFAULT_DEVICE_DETAILS: Record<string, string> = {
   "2 bulbs · 40%": "2 bóng đèn · 40%",
   "Locked · 2 min ago": "Đã khóa · 2 phút trước",
 };
-const DEFAULT_SCENE_NAMES: Record<string, string> = {
-  "Easy morning": "Buổi sáng nhẹ nhàng",
-  "Movie night": "Xem phim",
-  "Sleep mode": "Chế độ ngủ",
-  "Away mode": "Rời khỏi nhà",
-};
-const DEFAULT_SCENE_DESCRIPTIONS: Record<string, string> = {
-  "Lights · Climate · Blinds": "Đèn · Điều hòa · Rèm cửa",
-  "Dim lights · Purifier on": "Giảm độ sáng · Bật máy lọc không khí",
-  "All off · Climate 20°C": "Tắt thiết bị · Điều hòa 20°C",
-  "All off · Lock door": "Tắt thiết bị · Khóa cửa",
-};
 const DEFAULT_RULES: Record<string, { condition: string; action: string }> = {
-  r1: { condition: "Nhiệt độ > 28°C", action: "Bật điều hòa (chế độ làm mát)" },
-  r2: { condition: "Ánh sáng < 50 lux", action: "Bật đèn chính ở mức 60%" },
+  r1: { condition: "Nhiệt độ > 28°C", action: "Bật quạt 50% (tắt khi ≤ 27°C)" },
+  r2: { condition: "Ánh sáng < 50%", action: "Bật đèn chính" },
   r3: { condition: "Phát hiện chuyển động sau 22:00", action: "Gửi cảnh báo + khóa cửa trước" },
 };
 const DEFAULT_ALERT_TEXT: Record<string, string> = {
@@ -373,7 +366,7 @@ function BiometricModal({ label, onSuccess, onClose, onFailure }: {
 function DeviceDetailModal({
   device, onClose, onUpdate, onBiometric, onSensorMotion, onSensorReadings,
   addLog, userName,
-  onMqttLed, onMqttLedColor, onMqttFanSpeed, onMqttDoorOpen, mqttConnected,
+  onMqttLed, onMqttLedColor, onMqttFanSpeed, onMqttDoorOpen, mqttConnected, doorBiometricRequired,
 }: {
   device: Device;
   onClose: () => void;
@@ -388,6 +381,7 @@ function DeviceDetailModal({
   onMqttFanSpeed: (pct: number) => void;
   onMqttDoorOpen: () => void;
   mqttConnected: boolean;
+  doorBiometricRequired: boolean;
 }) {
   const [local, setLocal] = useState(device);
   const [motionSimulated, setMotionSimulated] = useState(false);
@@ -436,13 +430,15 @@ function DeviceDetailModal({
   };
 
   const unlockDoor = () => {
-    onBiometric("Mở cửa bằng vân tay", () => {
+    const open = () => {
       // V14: Send "A" to open servo door
       onMqttDoorOpen();
       onUpdate("door", { active: false, detail: "Đang mở… (servo)", online: true });
-      addLog("Cửa trước", "Mở cửa (sinh trắc học + MQTT V14)", userName);
+      addLog("Cửa trước", doorBiometricRequired ? "Mở cửa (sinh trắc học + MQTT V14)" : "Mở cửa trực tiếp (MQTT V14)", userName);
       onClose();
-    });
+    };
+    if (doorBiometricRequired) onBiometric("Mở cửa bằng vân tay", open);
+    else open();
   };
 
   const lockDoor = () => {
@@ -564,7 +560,7 @@ function DeviceDetailModal({
             {local.active ? (
               <button onClick={unlockDoor}
                 className="w-full rounded-2xl bg-amber-700 py-3 text-sm font-semibold text-white transition active:scale-95">
-                Mở khóa (cần xác thực sinh trắc học)
+                {doorBiometricRequired ? "Mở khóa (xác thực sinh trắc học)" : "Mở khóa trực tiếp"}
               </button>
             ) : (
               <button onClick={lockDoor}
@@ -1134,7 +1130,7 @@ function NotificationPanel({ notifications, onClose, onDismiss, onOpenItem }: {
 
 function HomeTab({
   currentUser, devices, activeRoom, setActiveRoom, sceneActive, setSceneActive,
-  notificationCount, onOpenNotifications, onToggle, onOpenDetail, sensorData, mqttStatus,
+  notificationCount, onOpenNotifications, onToggle, onOpenDetail, sensorData, mqttStatus, history, thresholds,
 }: {
   currentUser: Account; devices: Device[]; activeRoom: string;
   setActiveRoom: (r: string) => void; sceneActive: boolean;
@@ -1142,6 +1138,7 @@ function HomeTab({
   notificationCount: number; onOpenNotifications: () => void;
   onToggle: (id: string) => void; onOpenDetail: (d: Device) => void;
   sensorData: SensorData; mqttStatus: MqttStatus;
+  history: SensorPoint[]; thresholds: Thresholds;
 }) {
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Chào buổi sáng" : hour < 17 ? "Chào buổi chiều" : "Chào buổi tối";
@@ -1215,6 +1212,8 @@ function HomeTab({
             </div>
           ))}
         </div>
+
+        <SensorHistoryCard history={history} connected={isLive} thresholds={thresholds} />
 
         <button type="button" onClick={() => setSceneActive(!sceneActive)} aria-pressed={sceneActive}
           className="relative mt-4 w-full overflow-hidden rounded-3xl bg-indigo-600 p-5 text-left text-white shadow-lg shadow-indigo-600/20 transition motion-safe:active:scale-[0.98]">
@@ -1304,30 +1303,17 @@ function HomeTab({
   );
 }
 
-// ─── Scenes tab ───────────────────────────────────────────────────────────────
+// ─── Automation tab ────────────────────────────────────────────────────────────
 
-function ScenesTab({
-  scenes, setScenes, schedules, setSchedules, rules, setRules, devices, addLog, userName,
+function AutomationTab({
+  schedules, setSchedules, rules, setRules, devices, addLog, userName, darkMode, onToggleDarkMode,
 }: {
-  scenes: Scene[]; setScenes: (s: Scene[]) => void;
   schedules: Schedule[]; setSchedules: (s: Schedule[]) => void;
   rules: AutoRule[]; setRules: (r: AutoRule[]) => void;
   devices: Device[]; addLog: (d: string, a: string, u: string) => void; userName: string;
+  darkMode: boolean; onToggleDarkMode: () => void;
 }) {
   const [showScheduleModal, setShowScheduleModal] = useState(false);
-
-  const toggleScene = (id: string) => {
-    const updated = scenes.map((s) => s.id === id ? { ...s, active: !s.active } : s);
-    setScenes(updated);
-    const scene = scenes.find((s) => s.id === id);
-    if (scene) {
-      const nextActive = !scene.active;
-      supabase.from("scenes").update({ active: nextActive }).eq("id", id).then(({ error }) => {
-        if (error) console.warn("scene update failed", error.message);
-      });
-      addLog("Ngữ cảnh", `${scene.active ? "Đã tắt" : "Đã bật"}: ${scene.name}`, userName);
-    }
-  };
 
   const toggleSchedule = (id: string) => {
     const schedule = schedules.find((s) => s.id === id);
@@ -1383,26 +1369,43 @@ function ScenesTab({
       )}
 
       <div className="px-5 pt-7">
-        <p className="font-display text-xl font-bold tracking-tight">Ngữ cảnh</p>
-        <p className="mt-1 text-sm text-label-2">Kích hoạt ngữ cảnh để điều khiển nhiều thiết bị</p>
+        <p className="font-display text-xl font-bold tracking-tight">Ngữ cảnh &amp; quy tắc tự động hóa</p>
+        <p className="mt-1 text-sm text-label-2">Quản lý tự động hóa và giao diện ngôi nhà</p>
       </div>
 
       <section className="mt-5 grid grid-cols-2 gap-3 px-5">
-        {scenes.map((scene) => (
-          <button key={scene.id} onClick={() => toggleScene(scene.id)}
-            className={`rounded-3xl p-4 text-left transition active:scale-95
-              ${scene.active ? `${scene.color} text-white shadow-lg` : "bg-card text-label shadow-sm ring-1 ring-line-subtle"}`}>
-            <span className={`inline-grid size-10 place-items-center rounded-2xl mb-3
-              ${scene.active ? "bg-white/20" : "bg-fill"}`}>
-              <Icon name={scene.icon} className={`size-5 ${scene.active ? "text-white" : "text-label"}`} />
-            </span>
-            <p className="font-bold text-sm">{scene.name}</p>
-            <p className={`mt-0.5 text-xs ${scene.active ? "text-white/80" : "text-label-2"}`}>{scene.desc}</p>
-            {scene.active && (
+        {rules.map((rule) => {
+          const color = rule.id === "r1" ? "bg-rose-700" : rule.id === "r2" ? "bg-amber-700" : "bg-violet-700";
+          return (
+            <button key={rule.id} type="button" onClick={() => toggleRule(rule.id)} aria-pressed={rule.enabled}
+              className={`min-h-40 rounded-3xl p-4 text-left transition active:scale-95
+                ${rule.enabled ? `${color} text-white shadow-lg` : "bg-card text-label shadow-sm ring-1 ring-line-subtle"}`}>
+              <span className={`mb-3 inline-grid size-10 place-items-center rounded-2xl
+                ${rule.enabled ? "bg-white/20" : "bg-fill"}`}>
+                <Icon name="spark" className={`size-5 ${rule.enabled ? "text-white" : "text-label"}`} />
+              </span>
+              <p className="text-sm font-bold">{rule.condition}</p>
+              <p className={`mt-1 text-xs ${rule.enabled ? "text-white/80" : "text-label-2"}`}>{rule.action}</p>
+              {rule.enabled && (
+                <span className="mt-2 inline-block rounded-full bg-white/20 px-2 py-0.5 text-xs font-semibold">Đang bật</span>
+              )}
+            </button>
+          );
+        })}
+        <button type="button" onClick={onToggleDarkMode} aria-pressed={darkMode}
+          className={`min-h-40 rounded-3xl p-4 text-left transition active:scale-95
+            ${darkMode ? "bg-slate-800 text-white shadow-lg" : "bg-card text-label shadow-sm ring-1 ring-line-subtle"}`}>
+          <span className={`mb-3 inline-grid size-10 place-items-center rounded-2xl ${darkMode ? "bg-white/20" : "bg-fill"}`}>
+            <Icon name="moon" className={`size-5 ${darkMode ? "text-white" : "text-label"}`} />
+          </span>
+          <p className="text-sm font-bold">{darkMode ? "Tắt dark mode" : "Bật dark mode"}</p>
+          <p className={`mt-1 text-xs ${darkMode ? "text-white/80" : "text-label-2"}`}>
+            {darkMode ? "Giao diện tối" : "Bật giao diện tối"}
+          </p>
+          {darkMode && (
               <span className="mt-2 inline-block rounded-full bg-white/20 px-2 py-0.5 text-xs font-semibold">Đang bật</span>
-            )}
-          </button>
-        ))}
+          )}
+        </button>
       </section>
 
       <section className="mt-7 px-5">
@@ -1439,25 +1442,6 @@ function ScenesTab({
         </div>
       </section>
 
-      <section className="mt-7 px-5 pb-4">
-        <p className="mb-4 font-bold">Quy tắc tự động hóa</p>
-        <div className="space-y-3">
-          {rules.map((r) => (
-            <div key={r.id} className={`rounded-2xl p-4 ring-1 transition
-              ${r.enabled ? "bg-card ring-line-subtle shadow-sm" : "bg-card-muted ring-line"}`}>
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-label-3">Nếu</p>
-                  <p className="text-sm font-bold">{r.condition}</p>
-                  <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-label-3">Thì</p>
-                  <p className="text-sm text-label">{r.action}</p>
-                </div>
-                <Switch checked={r.enabled} onChange={() => toggleRule(r.id)} label={`Quy tắc: ${r.condition}`} />
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
     </>
   );
 }
@@ -1742,16 +1726,17 @@ function ActivityLogPage({ log, onClose }: { log: LogEntry[]; onClose: () => voi
 
 function SettingsTab({
   currentUser, devices, members, setMembers, onLogout,
+  bioLoginEnabled, onToggleBioLogin, doorBiometricRequired, onToggleDoorBiometric,
 }: {
   currentUser: Account; devices: Device[]; members: Member[];
   setMembers: (m: Member[]) => void; onLogout: () => void;
+  bioLoginEnabled: boolean; onToggleBioLogin: () => void;
+  doorBiometricRequired: boolean; onToggleDoorBiometric: () => void;
 }) {
   const [showAddMember, setShowAddMember] = useState(false);
   const [newName, setNewName] = useState("");
   const [newUsername, setNewUsername] = useState("");
   const [newAccess, setNewAccess] = useState<string[]>([]);
-  const [bioEnabled, setBioEnabled] = useState(true);
-
   const toggleMemberAccess = (memberId: string, deviceId: string) => {
     const updated = members.map((m) => {
       if (m.id !== memberId) return m;
@@ -1924,19 +1909,32 @@ function SettingsTab({
           <p className="font-bold">Bảo mật</p>
         </div>
         <div className="rounded-2xl bg-card p-4 shadow-sm ring-1 ring-line-subtle">
-          <div className="flex items-center justify-between">
+          <button type="button" onClick={onToggleBioLogin} aria-pressed={bioLoginEnabled}
+            className="flex w-full items-center justify-between text-left">
             <div className="flex items-center gap-3">
-              <span className="grid size-9 place-items-center rounded-xl bg-indigo-50 text-accent">
+              <span className={`grid size-9 place-items-center rounded-xl ${bioLoginEnabled ? "bg-indigo-50 text-accent" : "bg-fill text-label-3"}`}>
                 <Icon name="fingerprint" className="size-5" />
               </span>
               <div>
-                <p className="text-sm font-bold">Đăng nhập sinh trắc học</p>
-                <p className="text-xs text-label-2">Vân tay / Face ID</p>
+                <p className="text-sm font-bold">Đăng nhập bằng sinh trắc</p>
+                <p className={`text-xs font-semibold ${bioLoginEnabled ? "text-indigo-600" : "text-label-3"}`}>
+                  {bioLoginEnabled ? "Đang bật" : "Đang tắt"}
+                </p>
               </div>
             </div>
-            <Switch checked={bioEnabled} onChange={() => setBioEnabled(!bioEnabled)} label="Đăng nhập sinh trắc học" />
-          </div>
+          </button>
         </div>
+        {currentUser.role === "admin" && (
+          <div className="mt-3 flex items-center justify-between rounded-2xl bg-card p-4 shadow-sm ring-1 ring-line-subtle">
+            <div className="pr-3">
+              <p className="text-sm font-bold">Xác thực sinh trắc khi mở cửa</p>
+              <p className="mt-1 text-xs text-label-2">
+                {doorBiometricRequired ? "Admin và thành viên cần xác thực khi mở." : "Admin và thành viên có thể mở trực tiếp."}
+              </p>
+            </div>
+            <Switch checked={doorBiometricRequired} onChange={onToggleDoorBiometric} label="Yêu cầu sinh trắc khi mở cửa" />
+          </div>
+        )}
       </section>
 
       <section className="mt-6 px-5 pb-6">
@@ -1956,7 +1954,16 @@ export default function App() {
   const [sessionUser, setSessionUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [currentUser, setCurrentUser] = useState<Account | null>(null);
-  const [activeNav, setActiveNav] = useState<"Home" | "Scenes" | "Devices" | "Settings">("Home");
+  const [bioLoginEnabled, setBioLoginEnabled] = useState(false);
+  const [doorBiometricRequired, setDoorBiometricRequired] = useState(true);
+  const [activeNav, setActiveNav] = useState<"Home" | "Automation" | "Devices" | "Settings">("Home");
+  const [darkMode, setDarkMode] = useState(() => {
+    try {
+      const saved = localStorage.getItem("dark-mode");
+      if (saved !== null) return saved === "true";
+    } catch { /* Use the system preference when storage is unavailable. */ }
+    return window.matchMedia("(prefers-color-scheme: dark)").matches;
+  });
 
   const [devices, setDevices] = useState<Device[]>(INIT_DEVICES);
   const [activeRoom, setActiveRoom] = useState("Living room");
@@ -1965,7 +1972,6 @@ export default function App() {
   const [showLog, setShowLog] = useState(false);
 
   const [schedules, setSchedules] = useState<Schedule[]>(INIT_SCHEDULES);
-  const [scenes, setScenes] = useState<Scene[]>(INIT_SCENES);
   const [rules, setRules] = useState<AutoRule[]>(INIT_RULES);
 
   const logSeq = useRef(0);
@@ -1986,13 +1992,73 @@ export default function App() {
   const mqttEnabled = view === "main" && !!currentUser;
   const mqtt = useMqtt(mqttEnabled);
   const { status: mqttStatus, sensorData } = mqtt;
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = darkMode ? "dark" : "light";
+    try {
+      localStorage.setItem("dark-mode", String(darkMode));
+    } catch (error) {
+      console.warn("Could not save theme preference", error);
+    }
+  }, [darkMode]);
+
+  useEffect(() => {
+    if (!currentUser) {
+      setBioLoginEnabled(false);
+      return;
+    }
+    setBioLoginEnabled(readBiometricLoginPreference(currentUser.username));
+  }, [currentUser?.username]);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    let active = true;
+    supabase.from("door_security_settings").select("biometric_required").eq("id", "main").maybeSingle()
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          console.warn("Could not load door biometric setting", error.message);
+          setNotice("Không tải được cấu hình sinh trắc cửa. Hãy chạy supabase/door_security_settings.sql.");
+          return;
+        }
+        if (data) setDoorBiometricRequired(data.biometric_required);
+      });
+    return () => { active = false; };
+  }, [currentUser?.username]);
+
+  const toggleBioLogin = () => {
+    if (!currentUser) return;
+    const next = !bioLoginEnabled;
+    try {
+      localStorage.setItem(biometricLoginKey(currentUser.username), String(next));
+    } catch {
+      setNotice("Không thể lưu trạng thái đăng nhập sinh trắc trên thiết bị này.");
+      return;
+    }
+    setBioLoginEnabled(next);
+  };
+
+  const setDoorBiometricSetting = (required: boolean) => {
+    const previous = doorBiometricRequired;
+    setDoorBiometricRequired(required);
+    supabase.from("door_security_settings").update({ biometric_required: required }).eq("id", "main")
+      .then(({ error }) => {
+        if (error) {
+          console.warn("Could not update door biometric setting", error.message);
+          setDoorBiometricRequired(previous);
+          setNotice("Không lưu được cấu hình sinh trắc cửa. Hãy kiểm tra quyền admin và kết nối Supabase.");
+        }
+      });
+  };
+  const toggleDarkMode = () => setDarkMode((enabled) => !enabled);
+
   // Servo opens for 2 s then closes by itself, so show "locked" again shortly after
   const openDoorAndRelock = () => {
     const sent = mqtt.openDoor();
     if (sent) window.setTimeout(() => updateDevice("door", { active: true, detail: "Đã khóa" }), 3500);
     return sent;
   };
-  useSensorData(sensorData, mqttEnabled && mqttStatus === "connected");
+  const sensorHistory = useSensorData(sensorData, mqttEnabled && mqttStatus === "connected");
   // Firmware publishes V1-V3 every 30 s; treat the board as offline after 90 s of silence
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -2023,6 +2089,7 @@ export default function App() {
   }), [devices, mqttStatus, sensorData, now]);
 
   const canControlDevice = (deviceId: string) => {
+    if (deviceId === "door" && currentUser) return true;
     if (currentUser?.role === "admin") return true;
     if (!currentUser || !membersLoaded) return false;
     const username = currentUser.username.trim().toLowerCase();
@@ -2035,11 +2102,10 @@ export default function App() {
     : liveDevices.filter((device) => canControlDevice(device.id));
 
   const loadData = async () => {
-    const [dev, lg, schedulesResult, scenesResult, rulesResult, membersResult, alertsResult, nt] = await Promise.all([
+    const [dev, lg, schedulesResult, rulesResult, membersResult, alertsResult, nt] = await Promise.all([
       supabase.from("devices").select("*").order("created_at"),
       supabase.from("activity_log").select("*").order("created_at", { ascending: false }).limit(200),
       supabase.from("schedules").select("*").order("created_at"),
-      supabase.from("scenes").select("*").order("created_at"),
       supabase.from("automation_rules").select("*").order("created_at"),
       supabase.from("members").select("*").order("created_at").order("id"),
       supabase.from("alerts").select("*").order("created_at", { ascending: false }),
@@ -2062,27 +2128,24 @@ export default function App() {
         enabled: row.enabled,
       })));
     }
-    if (!scenesResult.error && scenesResult.data && scenesResult.data.length > 0) {
-      setScenes(scenesResult.data.map((row) => ({
-        id: row.id,
-        name: DEFAULT_SCENE_NAMES[row.name] ?? row.name,
-        desc: DEFAULT_SCENE_DESCRIPTIONS[row.description] ?? row.description,
-        icon: row.icon as IconName,
-        color: row.color,
-        active: row.active,
-      })));
-    }
     if (!rulesResult.error && rulesResult.data && rulesResult.data.length > 0) {
-      setRules(rulesResult.data.map((row) => ({
-        id: row.id,
-        condition: row.condition.includes("Temperature") || row.condition.startsWith("Light level") || row.condition.startsWith("Motion detected")
-          ? DEFAULT_RULES[row.id]?.condition ?? row.condition
-          : row.condition,
-        action: row.action.startsWith("Turn on") || row.action.startsWith("Alert +")
-          ? DEFAULT_RULES[row.id]?.action ?? row.action
-          : row.action,
-        enabled: row.enabled,
-      })));
+      setRules(rulesResult.data.map((row) => {
+        // A rule the engine understands is described from its config, so the text always matches what runs.
+        const config = (row as { config?: unknown }).config ?? null;
+        const resolved = resolveRuleConfig(row.id, config);
+        const text = resolved ? describeRule(resolved) : null;
+        return {
+          id: row.id,
+          condition: text?.condition ?? (row.condition.includes("Temperature") || row.condition.startsWith("Light level") || row.condition.startsWith("Motion detected")
+            ? DEFAULT_RULES[row.id]?.condition ?? row.condition
+            : row.condition),
+          action: text?.action ?? (row.action.startsWith("Turn on") || row.action.startsWith("Alert +")
+            ? DEFAULT_RULES[row.id]?.action ?? row.action
+            : row.action),
+          enabled: row.enabled,
+          config,
+        };
+      }));
     }
     if (!membersResult.error && membersResult.data) {
       setMembers(membersResult.data.map((row) => ({
@@ -2210,9 +2273,9 @@ export default function App() {
     const next = !d.active;
     const user = currentUser?.name ?? "Hệ thống";
 
-    // Door: unlocking = servo open (V14), requires biometric like the detail screen
+    // Locking is direct; when required, only the unlock action asks for biometric verification.
     if (id === "door" && !next) {
-      openBiometric("Mở cửa bằng vân tay", () => {
+      const openDoor = () => {
         const sent = openDoorAndRelock();
         if (!sent) {
           addLog("Cửa trước", "Mở cửa: MQTT chưa kết nối, lệnh chưa gửi", user);
@@ -2221,8 +2284,10 @@ export default function App() {
         }
         setNotice(null);
         updateDevice("door", { active: false, detail: "Đang mở… (servo)" });
-        addLog("Cửa trước", "Mở cửa (sinh trắc học + MQTT V14)", user);
-      }, "Cửa trước");
+        addLog("Cửa trước", doorBiometricRequired ? "Mở cửa (sinh trắc học + MQTT V14)" : "Mở cửa trực tiếp (MQTT V14)", user);
+      };
+      if (doorBiometricRequired) openBiometric("Mở cửa bằng vân tay", openDoor, "Cửa trước");
+      else openDoor();
       return;
     }
 
@@ -2259,6 +2324,57 @@ export default function App() {
       if (error) { console.warn("device insert failed", error.message); loadData(); }
     });
   };
+
+  // ── Automation: observers of the sensor event bus (see src/hooks/useAutomation.ts) ──
+  const devicesRef = useRef(devices);
+  devicesRef.current = devices;
+  const alertsRef = useRef(alerts);
+  alertsRef.current = alerts;
+
+  // The automation acts for the whole home, so it skips the per-member permission check in updateDevice.
+  const applyAutomationPatch = (id: string, patch: Partial<Device>) => {
+    setDevices((prev) => prev.map((d) => d.id === id ? { ...d, ...patch } : d));
+    supabase.from("devices").update(deviceToRow(patch)).eq("id", id).then(({ error }) => {
+      if (error) console.warn("automation device update failed", error.message);
+    });
+  };
+
+  // One open alert per title: raising it again while it is still unread does nothing.
+  const raiseAlert = (level: "warning" | "critical", title: string, detail: string) => {
+    if (alertsRef.current.some((a) => a.title === title && !a.read)) return;
+    const time = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", hour12: false });
+    const alert: Alert = { id: `a${Date.now()}-${alertSeq.current++}`, level, title, detail, time, read: false };
+    alertsRef.current = [alert, ...alertsRef.current];
+    setAlerts((prev) => [alert, ...prev]);
+    supabase.from("alerts").insert({ id: alert.id, level, title, detail, time, read: false }).then(({ error }) => {
+      if (error) console.warn("alert insert failed", error.message);
+    });
+  };
+
+  // Closing an alert = marking it read, the same as dismissing it by hand.
+  const resolveAlert = (title: string) => {
+    const open = alertsRef.current.filter((a) => a.title === title && !a.read);
+    if (open.length === 0) return;
+    const ids = open.map((a) => a.id);
+    alertsRef.current = alertsRef.current.map((a) => ids.includes(a.id) ? { ...a, read: true } : a);
+    setAlerts((prev) => prev.map((a) => ids.includes(a.id) ? { ...a, read: true } : a));
+    supabase.from("alerts").update({ read: true }).in("id", ids).then(({ error }) => {
+      if (error) console.warn("alert resolve failed", error.message);
+    });
+  };
+
+  useAutomation({
+    // Admin only: every open session would otherwise send the same command and raise the same alert.
+    enabled: mqttEnabled && mqttStatus === "connected" && currentUser?.role === "admin",
+    rules,
+    commands: { setFanSpeed: mqtt.setFanSpeed, setLed: mqtt.setLed },
+    getDevice: (id) => devicesRef.current.find((d) => d.id === id),
+    patchDevice: applyAutomationPatch,
+    addLog,
+    raiseAlert,
+    resolveAlert,
+  });
+  const sensorThresholds = useMemo(() => ruleThresholds(rules), [rules]);
 
   const simulateSensorMotion = (sensor: Device) => {
     const now = new Date();
@@ -2384,10 +2500,10 @@ export default function App() {
 
   const navItems = [
     { label: "Home" as const, title: "Trang chủ", icon: "home" as IconName },
-    { label: "Scenes" as const, title: "Ngữ cảnh", icon: "moon" as IconName },
+    { label: "Automation" as const, title: "Tự động hóa", icon: "spark" as IconName },
     { label: "Devices" as const, title: "Thiết bị", icon: "wifi" as IconName },
     { label: "Settings" as const, title: "Cài đặt", icon: "settings" as IconName },
-  ].filter((item) => item.label !== "Scenes" || currentUser?.role === "admin");
+  ].filter((item) => item.label !== "Automation" || currentUser?.role === "admin");
 
   return (
     <main className="h-dvh bg-backdrop text-label sm:flex sm:items-center sm:justify-center sm:p-6">
@@ -2428,12 +2544,14 @@ export default function App() {
                   notificationCount={notifications.filter((n) => !n.read).length}
                   onOpenNotifications={() => setNotifOpen(true)}
                   onToggle={toggleDevice} onOpenDetail={setDetailDevice}
-                  sensorData={sensorData} mqttStatus={mqttStatus} />
+                  sensorData={sensorData} mqttStatus={mqttStatus}
+                  history={sensorHistory} thresholds={sensorThresholds} />
               )}
-              {activeNav === "Scenes" && currentUser.role === "admin" && (
-                <ScenesTab scenes={scenes} setScenes={setScenes} schedules={schedules}
+              {activeNav === "Automation" && currentUser.role === "admin" && (
+                <AutomationTab schedules={schedules}
                   setSchedules={setSchedules} rules={rules} setRules={setRules}
-                  devices={availableDevices} addLog={addLog} userName={currentUser.name} />
+                  devices={availableDevices} addLog={addLog} userName={currentUser.name}
+                  darkMode={darkMode} onToggleDarkMode={toggleDarkMode} />
               )}
               {activeNav === "Devices" && (
                 <DevicesTab devices={availableDevices} alerts={alerts} log={log}
@@ -2444,7 +2562,10 @@ export default function App() {
               )}
               {activeNav === "Settings" && (
                 <SettingsTab currentUser={currentUser} devices={liveDevices}
-                  members={members} setMembers={setMembers} onLogout={handleLogout} />
+                  members={members} setMembers={setMembers} onLogout={handleLogout}
+                  bioLoginEnabled={bioLoginEnabled} onToggleBioLogin={toggleBioLogin}
+                  doorBiometricRequired={doorBiometricRequired}
+                  onToggleDoorBiometric={() => setDoorBiometricSetting(!doorBiometricRequired)} />
               )}
             </div>
 
@@ -2460,7 +2581,8 @@ export default function App() {
                     onUpdate={updateDevice}
                     onBiometric={(label, action) => {
                       if (canControlDevice(detailDevice.id)) {
-                        openBiometric(label, action, detailDevice.id === "door" ? "Cửa trước" : undefined);
+                        if (detailDevice.id === "door" && !doorBiometricRequired) action();
+                        else openBiometric(label, action, detailDevice.id === "door" ? "Cửa trước" : undefined);
                       }
                     }}
                     onSensorMotion={(sensor) => {
@@ -2482,7 +2604,8 @@ export default function App() {
                     onMqttDoorOpen={() => {
                       if (canControlDevice("door")) openDoorAndRelock();
                     }}
-                    mqttConnected={mqttStatus === "connected"} />
+                    mqttConnected={mqttStatus === "connected"}
+                    doorBiometricRequired={doorBiometricRequired} />
                 </div>
               </div>
             )}
