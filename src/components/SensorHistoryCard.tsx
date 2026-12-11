@@ -11,7 +11,6 @@ const METRICS: Array<{ key: Metric; label: string; unit: string; minSpan: number
 ];
 
 const W = 320, H = 112, PAD_X = 6, PAD_Y = 12;
-const GAP_MS = 5 * 60_000; // a longer silence than this is drawn as a break, not as a straight line
 
 const hhmm = (t: number) => new Date(t).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", hour12: false });
 const fmt = (v: number) => (Math.round(v * 10) / 10).toString();
@@ -26,7 +25,8 @@ export default function SensorHistoryCard({ history, connected, thresholds = {} 
   const chart = useMemo(() => {
     const pts = history
       .filter((p) => p[metric] !== null)
-      .map((p) => ({ t: p.time, v: p[metric] as number }));
+      .map((p) => ({ t: p.time, v: p[metric] as number }))
+      .sort((a, b) => a.t - b.t);
     if (pts.length === 0) return null;
 
     const values = pts.map((p) => p.v);
@@ -43,11 +43,7 @@ export default function SensorHistoryCard({ history, connected, thresholds = {} 
     const x = (t: number) => (t1 === t0 ? W / 2 : PAD_X + ((t - t0) / (t1 - t0)) * (W - PAD_X * 2));
     const y = (v: number) => PAD_Y + (1 - (v - yMin) / (yMax - yMin)) * (H - PAD_Y * 2);
 
-    const segments: Array<Array<{ x: number; y: number }>> = [];
-    pts.forEach((p, i) => {
-      if (i === 0 || p.t - pts[i - 1].t > GAP_MS) segments.push([]);
-      segments[segments.length - 1].push({ x: x(p.t), y: y(p.v) });
-    });
+    const segments = [pts.map((p) => ({ x: x(p.t), y: y(p.v) }))];
 
     const dataMin = Math.min(...values), dataMax = Math.max(...values);
     const last = pts[pts.length - 1];
