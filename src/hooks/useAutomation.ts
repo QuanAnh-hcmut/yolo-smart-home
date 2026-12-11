@@ -17,6 +17,7 @@ export type AutomationDeps = {
 /**
  * Wires the observers to the event bus:
  *   "sensor:reading"   -> AlertWatcher (raise / close alerts)
+ *   "sensor:firmware-alert" -> sync the watcher with the board's alert state
  *   "sensor:stale"     -> critical alert "Cảm biến mất kết nối"
  *   "sensor:recovered" -> close that alert and write a log line
  * Everything it needs from the app comes in through `deps`, held in a ref so the subscriptions
@@ -30,10 +31,15 @@ export function useAutomation(deps: AutomationDeps) {
     if (!deps.enabled) return;
 
     const alerts = new AlertWatcher(SENSOR_ALERTS, {
-      onRaise: (def, value) => ref.current.raiseAlert(def.level, def.title, alertDetail(def, value)),
+      onRaise: (def, value) => ref.current.raiseAlert(
+        def.level,
+        def.title,
+        value === undefined ? "Bo mạch YoloHome báo cảm biến đã vượt ngưỡng." : alertDetail(def, value),
+      ),
       onClear: (def, value) => {
         ref.current.resolveAlert(def.title);
-        ref.current.addLog("Cảm biến YoloHome", `${def.title}: đã trở lại bình thường (${value})`, "Hệ thống");
+        const detail = value === undefined ? "đã trở lại bình thường" : `đã trở lại bình thường (${value})`;
+        ref.current.addLog("Cảm biến YoloHome", `${def.title}: ${detail}`, "Hệ thống");
       },
     });
 
@@ -41,6 +47,7 @@ export function useAutomation(deps: AutomationDeps) {
 
     const offs = [
       bus.on("sensor:reading", (reading) => alerts.handle(reading)),
+      bus.on("sensor:firmware-alert", (update) => alerts.handleStatus(update)),
       bus.on("sensor:stale", ({ silentMs }) =>
         ref.current.raiseAlert("critical", STALE_TITLE, `Không nhận được dữ liệu từ YoloHome trong ${Math.round(silentMs / 1000)} giây`)),
       bus.on("sensor:recovered", () => {

@@ -11,6 +11,7 @@ import { useMqtt, type AutomationModes, type SensorData, type MqttStatus } from 
 import { useSensorData, type SensorPoint } from "./hooks/useSensorData";
 import { useScheduleRunner } from "./hooks/useScheduleRunner";
 import { useAutomation } from "./hooks/useAutomation";
+import { scheduleDoorAutoLock } from "./lib/doorControl";
 import SensorHistoryCard, { type Thresholds } from "./components/SensorHistoryCard";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -349,7 +350,7 @@ function BiometricModal({ label, onSuccess, onClose, onFailure }: {
 function DeviceDetailModal({
   device, onClose, onUpdate, onBiometric, onSensorMotion, onSensorReadings,
   addLog, userName,
-  onMqttLed, onMqttLedColor, onMqttFanSpeed, onMqttDoorOpen, mqttConnected, doorBiometricRequired,
+  onMqttLed, onMqttLedColor, onMqttFanSpeed, onMqttDoorOpen, onMqttDoorClose, mqttConnected, doorBiometricRequired,
 }: {
   device: Device;
   onClose: () => void;
@@ -362,7 +363,8 @@ function DeviceDetailModal({
   onMqttLed: (on: boolean) => void;
   onMqttLedColor: (hex: string) => void;
   onMqttFanSpeed: (pct: number) => void;
-  onMqttDoorOpen: () => void;
+  onMqttDoorOpen: () => boolean;
+  onMqttDoorClose: () => boolean;
   mqttConnected: boolean;
   doorBiometricRequired: boolean;
 }) {
@@ -415,7 +417,7 @@ function DeviceDetailModal({
   const unlockDoor = () => {
     const open = () => {
       // V14: Send "1" to open the servo door
-      onMqttDoorOpen();
+      if (!onMqttDoorOpen()) return;
       onUpdate("door", { active: false, detail: "Đang mở… (servo)", online: true });
       addLog("Cửa trước", doorBiometricRequired ? "Mở cửa (sinh trắc học + MQTT V14)" : "Mở cửa trực tiếp (MQTT V14)", userName);
       onClose();
@@ -425,6 +427,7 @@ function DeviceDetailModal({
   };
 
   const lockDoor = () => {
+    if (!onMqttDoorClose()) return;
     onUpdate("door", { active: true, detail: "Đã khóa" });
     addLog("Cửa trước", "Đã khóa", userName);
     onClose();
@@ -1934,6 +1937,7 @@ export default function App() {
 
   const logSeq = useRef(0);
   const alertSeq = useRef(0);
+  const doorRelockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [log, setLog] = useState<LogEntry[]>(INIT_LOG);
   const [alerts, setAlerts] = useState<Alert[]>(INIT_ALERTS);
   const [members, setMembers] = useState<Member[]>(INIT_MEMBERS);
@@ -2029,10 +2033,24 @@ export default function App() {
     }
   };
 
-  // Servo opens for 2 s then closes by itself, so show "locked" again shortly after
-  const openDoorAndRelock = () => {
+  const closeDoorAndCancelAutoLock = () => {
+    const sent = mqtt.closeDoor();
+    if (sent && doorRelockTimerRef.current !== null) {
+      clearTimeout(doorRelockTimerRef.current);
+      doorRelockTimerRef.current = null;
+    }
+    return sent;
+  };
+  const openDoorWithAutoLock = () => {
     const sent = mqtt.openDoor();
-    if (sent) window.setTimeout(() => updateDevice("door", { active: true, detail: "Đã khóa" }), 3500);
+    if (sent) {
+      if (doorRelockTimerRef.current !== null) clearTimeout(doorRelockTimerRef.current);
+      doorRelockTimerRef.current = scheduleDoorAutoLock(() => {
+        doorRelockTimerRef.current = null;
+        if (mqtt.closeDoor()) updateDevice("door", { active: true, detail: "Đã khóa" });
+        else setNotice("Mất kết nối với YoloHome; cửa có thể vẫn đang mở. Hãy kiểm tra và khóa lại.");
+      });
+    }
     return sent;
   };
   const sensorHistory = useSensorData(sensorData, mqttEnabled && mqttStatus === "connected");
@@ -2233,7 +2251,7 @@ export default function App() {
     // Locking is direct; when required, only the unlock action asks for biometric verification.
     if (id === "door" && !next) {
       const openDoor = () => {
-        const sent = openDoorAndRelock();
+        const sent = openDoorWithAutoLock();
         if (!sent) {
           addLog("Cửa trước", "Mở cửa: MQTT chưa kết nối, lệnh chưa gửi", user);
           setNotice("Không thể kết nối với YoloHome nên cửa chưa được mở. Hãy kiểm tra kết nối rồi thử lại.");
@@ -2245,6 +2263,19 @@ export default function App() {
       };
       if (doorBiometricRequired) openBiometric("Mở cửa bằng vân tay", openDoor, "Cửa trước");
       else openDoor();
+      return;
+    }
+
+    if (id === "door" && next) {
+      const sent = closeDoorAndCancelAutoLock();
+      if (!sent) {
+        addLog("Cửa trước", "Khóa cửa: MQTT chưa kết nối, lệnh chưa gửi", user);
+        setNotice("Không thể kết nối với YoloHome nên cửa chưa được khóa. Hãy kiểm tra kết nối rồi thử lại.");
+        return;
+      }
+      setNotice(null);
+      updateDevice("door", { active: true, detail: "Đã khóa" });
+      addLog("Cửa trước", "Đã khóa (MQTT V14)", user);
       return;
     }
 
@@ -2557,7 +2588,16 @@ export default function App() {
                       if (canControlDevice(detailDevice.id)) mqtt.setFanSpeed(speed);
                     }}
                     onMqttDoorOpen={() => {
-                      if (canControlDevice("door")) openDoorAndRelock();
+                      if (!canControlDevice("door")) return false;
+                      const sent = openDoorWithAutoLock();
+                      if (!sent) setNotice("Không thể kết nối với YoloHome nên cửa chưa được mở. Hãy kiểm tra kết nối rồi thử lại.");
+                      return sent;
+                    }}
+                    onMqttDoorClose={() => {
+                      if (!canControlDevice("door")) return false;
+                      const sent = closeDoorAndCancelAutoLock();
+                      if (!sent) setNotice("Không thể kết nối với YoloHome nên cửa chưa được khóa. Hãy kiểm tra kết nối rồi thử lại.");
+                      return sent;
                     }}
                     mqttConnected={mqttStatus === "connected"}
                     doorBiometricRequired={doorBiometricRequired} />

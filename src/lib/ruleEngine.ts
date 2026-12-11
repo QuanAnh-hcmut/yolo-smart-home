@@ -186,12 +186,14 @@ export function alertDetail(def: AlertDef, value: number): string {
   return `${FIELD_LABEL[def.field]} đo được ${value}${u}, ${isUpward(def.op) ? "vượt" : "thấp hơn"} ngưỡng ${def.threshold}${u}`;
 }
 
-// Edit these numbers to change when alerts appear.
+// Keep these in sync with the firmware's int-based sensor thresholds.
 export const SENSOR_ALERTS: AlertDef[] = [
-  { id: "temp-high", field: "temperature", op: ">", threshold: 35, clearThreshold: 33, level: "critical",
+  { id: "temp-high", field: "temperature", op: ">", threshold: 30.9, clearThreshold: 30.9, level: "critical",
     title: "Nhiệt độ quá cao" },
-  { id: "hum-high", field: "humidity", op: ">", threshold: 85, clearThreshold: 80, level: "warning",
+  { id: "hum-high", field: "humidity", op: ">", threshold: 60.9, clearThreshold: 60.9, level: "warning",
     title: "Độ ẩm quá cao" },
+  { id: "light-high", field: "lightLevel", op: ">", threshold: 60, clearThreshold: 60, level: "warning",
+    title: "Ánh sáng quá mạnh" },
 ];
 
 export class AlertWatcher {
@@ -199,15 +201,34 @@ export class AlertWatcher {
 
   constructor(
     private defs: AlertDef[],
-    private handlers: { onRaise(def: AlertDef, value: number): void; onClear(def: AlertDef, value: number): void },
+    private handlers: { onRaise(def: AlertDef, value?: number): void; onClear(def: AlertDef, value?: number): void },
   ) {}
 
   handle(reading: { field: SensorField; value: number }) {
     for (const def of this.defs) {
       if (def.field !== reading.field) continue;
       const on = this.tripped.has(def.id);
-      if (!on && isTripped(def, reading.value)) { this.tripped.add(def.id); this.handlers.onRaise(def, reading.value); }
-      else if (on && isClear(def, reading.value)) { this.tripped.delete(def.id); this.handlers.onClear(def, reading.value); }
+      if (!on && isTripped(def, reading.value)) this.setActive(def, true, reading.value);
+      else if (on && isClear(def, reading.value)) this.setActive(def, false, reading.value);
+    }
+  }
+
+  handleStatus(update: { field: SensorField; active: boolean }) {
+    for (const def of this.defs) {
+      if (def.field === update.field) this.setActive(def, update.active);
+    }
+  }
+
+  private setActive(def: AlertDef, active: boolean, value?: number) {
+    const wasActive = this.tripped.has(def.id);
+    if (active === wasActive) return;
+
+    if (active) {
+      this.tripped.add(def.id);
+      this.handlers.onRaise(def, value);
+    } else {
+      this.tripped.delete(def.id);
+      this.handlers.onClear(def, value);
     }
   }
 }

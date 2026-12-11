@@ -82,7 +82,7 @@ VITE_MQTT_PASSWORD=
 VITE_MQTT_TOPIC_PREFIX=YOLO_HOME_2/feeds/
 ```
 
-Ứng dụng nhận dữ liệu cảm biến từ `V1` (nhiệt độ), `V2` (độ ẩm), `V3` (ánh sáng) và trạng thái chế độ từ `V13`; gửi lệnh tới `V10`/`V11` (LED), `V12` (quạt), `V14` (cửa), `V15` (tự động đèn), `V16` (tự động quạt) và `V17` (tự động đóng/mở cửa theo cảm biến). Topic thực tế được ghép với `VITE_MQTT_TOPIC_PREFIX`. Nếu firmware dùng topic trần, đặt prefix rỗng:
+Ứng dụng nhận số đo từ `V1` (nhiệt độ), `V2` (độ ẩm), `V3` (ánh sáng); nhận trạng thái tự động đèn/quạt/cửa ở `V4`/`V5`/`V6` (`Auto` hoặc `Manual`); và nhận cảnh báo vượt ngưỡng/phục hồi ở `V18` (ánh sáng), `V19` (độ ẩm), `V20` (nhiệt độ) (`Vuot_nguong` hoặc `An_toan`). Firmware cũ gửi trạng thái chế độ qua `V13` vẫn được hỗ trợ. Ứng dụng gửi lệnh tới `V10`/`V11` (LED), `V12` (quạt), `V14` (cửa: `1` mở, `0` khóa thủ công), `V15` (tự động đèn), `V16` (tự động quạt) và `V17` (tự động đóng/mở cửa theo cảm biến). Khi bấm mở/khóa thủ công, ứng dụng chuyển cửa sang Manual trước; cửa tự khóa sau 1 phút hoặc có thể khóa sớm bằng cách bấm lại. Topic thực tế được ghép với `VITE_MQTT_TOPIC_PREFIX`. Nếu firmware dùng topic trần, đặt prefix rỗng:
 
 ```dotenv
 VITE_MQTT_TOPIC_PREFIX=

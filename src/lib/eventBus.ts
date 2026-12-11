@@ -15,6 +15,7 @@ export type SensorReading = {
 export type AppEvents = {
   "mqtt:status": MqttStatus;
   "sensor:reading": SensorReading;
+  "sensor:firmware-alert": { field: SensorField; active: boolean };
   "sensor:stale": { silentMs: number };  // no reading for a while while MQTT is connected
   "sensor:recovered": { ts: number };    // readings are flowing again after "sensor:stale"
 };

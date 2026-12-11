@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import mqtt, { type MqttClient } from "mqtt";
 import { bus } from "../lib/eventBus";
+import {
+  manualDoorCommands,
+  parseAutomationStatus,
+  parseFirmwareAlert,
+  TOPICS,
+  type AutomationModes,
+} from "../lib/yoloHomeProtocol";
+
+export { TOPICS };
+export type { AutomationModes };
 
 // ─── Config (override in .env, see .env.example) ──────────────────────────────
 const env = import.meta.env;
@@ -11,23 +21,7 @@ const PASSWORD: string = env.VITE_MQTT_PASSWORD ?? "";
 // topic trần "V1" thì đặt VITE_MQTT_TOPIC_PREFIX= (rỗng) trong .env.
 const PREFIX: string = env.VITE_MQTT_TOPIC_PREFIX ?? `${USERNAME}/feeds/`;
 
-// ─── Topics (từ YoloHome2.json) ───────────────────────────────────────────────
-export const TOPICS = {
-  temperature: "V1", // °C
-  humidity: "V2", // %
-  light: "V3", // 0-100
-  led: "V10", // "1" / "0"
-  ledColor: "V11", // "#rrggbb"
-  fan: "V12", // 0-100
-  door: "V14", // "1" = open
-  autoLed: "V15", // "1" = automatic, "0" = manual
-  autoFan: "V16", // "1" = automatic, "0" = manual
-  autoMotion: "V17", // automatic door control based on the board's motion sensor
-  autoStatus: "V13", // mode status published by YoloHome
-} as const;
-
 export type MqttStatus = "disconnected" | "connecting" | "connected" | "error";
-export type AutomationModes = { led: boolean; fan: boolean; motion: boolean };
 
 export type SensorData = {
   temperature: number | null;
@@ -77,7 +71,18 @@ export function useMqtt(enabled: boolean) {
 
     client.on("connect", () => {
       updateStatus("connected");
-      const subscribedTopics = [TOPICS.temperature, TOPICS.humidity, TOPICS.light, TOPICS.autoStatus].map((t) => PREFIX + t);
+      const subscribedTopics = [
+        TOPICS.temperature,
+        TOPICS.humidity,
+        TOPICS.light,
+        TOPICS.autoLedStatus,
+        TOPICS.autoFanStatus,
+        TOPICS.autoDoorStatus,
+        TOPICS.autoStatus,
+        TOPICS.alertLight,
+        TOPICS.alertHumidity,
+        TOPICS.alertTemperature,
+      ].map((t) => PREFIX + t);
       client.subscribe(subscribedTopics, { qos: 0 }, (err) => {
         if (err) console.warn("[MQTT] subscribe failed", err.message);
       });
@@ -93,13 +98,17 @@ export function useMqtt(enabled: boolean) {
     client.on("message", (topic, payload) => {
       const key = topic.split("/").pop();
       const message = payload.toString().trim();
-      if (key === TOPICS.autoStatus) {
-        if (message === "Den_tu_dong") setAutomationModes((modes) => ({ ...modes, led: true }));
-        else if (message === "Den_thu_cong") setAutomationModes((modes) => ({ ...modes, led: false }));
-        else if (message === "Quat_tu_dong") setAutomationModes((modes) => ({ ...modes, fan: true }));
-        else if (message === "Quat_thu_cong") setAutomationModes((modes) => ({ ...modes, fan: false }));
-        else if (message === "Cua_tu_dong") setAutomationModes((modes) => ({ ...modes, motion: true }));
-        else if (message === "Cua_thu_cong") setAutomationModes((modes) => ({ ...modes, motion: false }));
+      if (!key) return;
+
+      const modeUpdate = parseAutomationStatus(key, message);
+      if (modeUpdate) {
+        setAutomationModes((modes) => ({ ...modes, [modeUpdate.mode]: modeUpdate.enabled }));
+        return;
+      }
+
+      const firmwareAlert = parseFirmwareAlert(key, message);
+      if (firmwareAlert) {
+        bus.emit("sensor:firmware-alert", firmwareAlert);
         return;
       }
 
@@ -145,7 +154,14 @@ export function useMqtt(enabled: boolean) {
     (pct: number) => publish(TOPICS.fan, String(Math.max(0, Math.min(100, Math.round(pct))))),
     [publish],
   );
-  const openDoor = useCallback(() => publish(TOPICS.door, "1"), [publish]);
+  const sendManualDoorCommand = useCallback((open: boolean) => {
+    const [modeCommand, doorCommand] = manualDoorCommands(open);
+    if (!publish(modeCommand.topic, modeCommand.payload)) return false;
+    setAutomationModes((modes) => ({ ...modes, motion: false }));
+    return publish(doorCommand.topic, doorCommand.payload);
+  }, [publish]);
+  const openDoor = useCallback(() => sendManualDoorCommand(true), [sendManualDoorCommand]);
+  const closeDoor = useCallback(() => sendManualDoorCommand(false), [sendManualDoorCommand]);
   const setAutoLed = useCallback((enabled: boolean) => {
     const sent = publish(TOPICS.autoLed, enabled ? "1" : "0");
     if (sent) setAutomationModes((modes) => ({ ...modes, led: enabled }));
@@ -163,7 +179,7 @@ export function useMqtt(enabled: boolean) {
   }, [publish]);
 
   return {
-    status, sensorData, automationModes, publish, setLed, setLedColor, setFanSpeed, openDoor,
+    status, sensorData, automationModes, publish, setLed, setLedColor, setFanSpeed, openDoor, closeDoor,
     setAutoLed, setAutoFan, setAutoMotion,
   };
 }
